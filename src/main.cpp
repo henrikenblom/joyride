@@ -1,51 +1,104 @@
 #include <Arduino.h>
 #include "HID-Project.h"
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
 
-uint8_t JOY_DOWN = 0x01;
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 32
+#define OLED_RESET    -1 // Reset pin (not used with I2C)
+
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+
+bool displayInitialized = false;
+
+uint8_t JOY_DOWN = 0b00000010;
+uint8_t JOY_LEFT = 0b00100000;
+uint8_t JOY_FIRE = 0b00000100;
+uint8_t JOY_UP = 0b10000000;
+uint8_t JOY_RIGHT = 0b01000000;
+uint8_t SWITCH1 = 0b00010000;
+uint8_t SWITCH2 = 0b00001000;
+uint8_t SWITCH3 = 0b00000001;
 
 volatile uint8_t currentInput = 0;
 volatile uint8_t lastInput = 0;
 
 void sendKeystrokes() {
+    if (displayInitialized) {
+        display.clearDisplay();
+        display.setCursor(0, 10);
+        display.print("Inputs: ");
+        for (int i = 7; i >= 0; --i) {
+            display.print(lastInput >> i & 1);
+        }
+    }
+    if (lastInput & JOY_UP) {
+        BootKeyboard.add(KEY_UP);
+    } else {
+        BootKeyboard.remove(KEY_UP);
+    }
     if (lastInput & JOY_DOWN) {
         BootKeyboard.add(KEY_DOWN);
     } else {
         BootKeyboard.remove(KEY_DOWN);
     }
-    if (lastInput & 0x02) {
-        // TODO: handle bit 1
-    }
-    if (lastInput & 0x04) {
-        // TODO: handle bit 2
-    }
-    if (lastInput & 0x08) {
-        BootKeyboard.add(KEY_0);
+    if (lastInput & JOY_LEFT) {
+        BootKeyboard.add(KEY_LEFT);
     } else {
-        BootKeyboard.remove(KEY_0);
+        BootKeyboard.remove(KEY_LEFT);
     }
-    if (lastInput & 0x10) {
-        // TODO: handle bit 4
+    if (lastInput & JOY_RIGHT) {
+        BootKeyboard.add(KEY_RIGHT);
+    } else {
+        BootKeyboard.remove(KEY_RIGHT);
     }
-    if (lastInput & 0x20) {
-        // TODO: handle bit 5
+    if (lastInput & JOY_FIRE) {
+        BootKeyboard.add(KEY_SPACE);
+    } else {
+        BootKeyboard.remove(KEY_SPACE);
     }
-    if (lastInput & 0x40) {
-        // TODO: handle bit 6
+    if (lastInput & SWITCH1) {
+        BootKeyboard.add(KEY_1);
+    } else {
+        BootKeyboard.remove(KEY_1);
     }
-    if (lastInput & 0x80) {
-        // TODO: handle bit 7
+    if (lastInput & SWITCH2) {
+        BootKeyboard.add(KEY_2);
+    } else {
+        BootKeyboard.remove(KEY_2);
+    }
+    if (lastInput & SWITCH3) {
+        BootKeyboard.add(KEY_3);
+    } else {
+        BootKeyboard.remove(KEY_3);
     }
     BootKeyboard.send();
+    display.display();
 }
 
 void readPins() {
-    uint8_t value = 0;
-    for (int pin = PIN_PA00; pin <= PIN_PA07; ++pin) {
-        if (digitalRead(pin) == LOW) {
-            value |= 1 << (pin - PIN_PA00);
+    currentInput = 0;
+    constexpr int debounceSamples = 200;
+    uint16_t pinCounts[9] = {};
+
+    for (int sample = 0; sample < debounceSamples; ++sample) {
+        for (uint8_t pin = 0; pin <= 8; pin++) {
+            if (digitalRead(pin) == LOW) {
+                pinCounts[pin]++;
+            }
+        }
+        if (!(PORT->Group[PORTA].IN.reg & PORT_PA03)) {
+            pinCounts[0]++;
+        }
+        delayMicroseconds(50);
+    }
+
+    currentInput = 0;
+    for (uint8_t pin = 0; pin <= 8; pin++) {
+        if (pinCounts[pin] > debounceSamples / 2) {
+            currentInput |= 1 << pin;
         }
     }
-    currentInput = value;
     if (currentInput != lastInput) {
         lastInput = currentInput;
         sendKeystrokes();
@@ -55,11 +108,25 @@ void readPins() {
 void setup() {
     BootKeyboard.begin();
     BootKeyboard.releaseAll();
+    PORT->Group[PORTA].DIRCLR.reg = PORT_PA03;
+    PORT->Group[PORTA].PINCFG[3].bit.INEN = 1;
+    PORT->Group[PORTA].PINCFG[3].bit.PULLEN = 1;
+    PORT->Group[PORTA].OUTSET.reg = PORT_PA03;
     for (int pin = PIN_PA00; pin <= PIN_PA07; ++pin) {
         pinMode(pin, INPUT_PULLUP);
+        attachInterrupt(digitalPinToInterrupt(pin), readPins, CHANGE);
+    }
+
+    displayInitialized = display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+    if (displayInitialized) {
+        display.clearDisplay();
+        display.setTextSize(1);
+        display.setTextColor(SSD1306_WHITE);
+        display.setCursor(0, 0);
+        display.println("Join the joyride.");
+        display.display();
     }
 }
 
 void loop() {
-
 }
