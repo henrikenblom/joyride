@@ -5,7 +5,7 @@
 
 #define SCREEN_WIDTH 128
 #define SCREEN_HEIGHT 32
-#define OLED_RESET    -1 // Reset pin (not used with I2C)
+#define OLED_RESET    (-1) // Reset pin (not used with I2C)
 
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 
@@ -20,18 +20,13 @@ uint8_t SWITCH1 = 0b00010000;
 uint8_t SWITCH2 = 0b00001000;
 uint8_t SWITCH3 = 0b00000001;
 
+constexpr int debounceSamples = 1000;
+
 volatile uint8_t currentInput = 0;
 volatile uint8_t lastInput = 0;
+uint16_t pinCounts[9] = {};
 
 void sendKeystrokes() {
-    if (displayInitialized) {
-        display.clearDisplay();
-        display.setCursor(0, 10);
-        display.print("Inputs: ");
-        for (int i = 7; i >= 0; --i) {
-            display.print(lastInput >> i & 1);
-        }
-    }
     if (lastInput & JOY_UP) {
         BootKeyboard.add(KEY_UP);
     } else {
@@ -73,14 +68,11 @@ void sendKeystrokes() {
         BootKeyboard.remove(KEY_3);
     }
     BootKeyboard.send();
-    display.display();
 }
 
 void readPins() {
     currentInput = 0;
-    constexpr int debounceSamples = 200;
-    uint16_t pinCounts[9] = {};
-
+    memset(pinCounts, 0, sizeof(pinCounts));
     for (int sample = 0; sample < debounceSamples; ++sample) {
         for (uint8_t pin = 0; pin <= 8; pin++) {
             if (digitalRead(pin) == LOW) {
@@ -90,15 +82,40 @@ void readPins() {
         if (!(PORT->Group[PORTA].IN.reg & PORT_PA03)) {
             pinCounts[0]++;
         }
-        delayMicroseconds(50);
+        delayMicroseconds(40);
     }
 
     currentInput = 0;
     for (uint8_t pin = 0; pin <= 8; pin++) {
-        if (pinCounts[pin] > debounceSamples / 2) {
+        if (pinCounts[pin] > debounceSamples / 5) {
             currentInput |= 1 << pin;
         }
     }
+
+    if (displayInitialized) {
+        display.clearDisplay();
+        display.setCursor(0, 0);
+        display.print("Inputs: ");
+        for (int i = 7; i >= 0; --i) {
+            display.print(lastInput >> i & 1);
+        }
+    }
+    if (displayInitialized) {
+        display.setCursor(0, 10);
+        display.print("J: ");
+        display.print((pinCounts[7] * 1000) / debounceSamples);
+        display.print(" "); // JOY_UP (pin 7)
+        display.print((pinCounts[1] * 1000) / debounceSamples);
+        display.print(" "); // JOY_DOWN (pin 1)
+        display.print((pinCounts[5] * 1000) / debounceSamples);
+        display.print(" "); // JOY_LEFT (pin 5)
+        display.print((pinCounts[6] * 1000) / debounceSamples);
+        display.print(" "); // JOY_RIGHT (pin 6)
+        display.print((pinCounts[2] * 1000) / debounceSamples); // JOY_FIRE (pin 2)
+        display.display();
+        delay(40);
+    }
+
     if (currentInput != lastInput) {
         lastInput = currentInput;
         sendKeystrokes();
@@ -114,7 +131,7 @@ void setup() {
     PORT->Group[PORTA].OUTSET.reg = PORT_PA03;
     for (int pin = PIN_PA00; pin <= PIN_PA07; ++pin) {
         pinMode(pin, INPUT_PULLUP);
-        attachInterrupt(digitalPinToInterrupt(pin), readPins, CHANGE);
+        //attachInterrupt(digitalPinToInterrupt(pin), readPins, CHANGE);
     }
 
     displayInitialized = display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
@@ -129,4 +146,5 @@ void setup() {
 }
 
 void loop() {
+    readPins();
 }
