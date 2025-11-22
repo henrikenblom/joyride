@@ -3,62 +3,165 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 
-#define SCREEN_WIDTH 128
-#define SCREEN_HEIGHT 32
-#define OLED_RESET    (-1)
+constexpr int SCREEN_WIDTH = 128;
+constexpr int SCREEN_HEIGHT = 32;
+constexpr int OLED_RESET = -1;
+constexpr int DEBOUNCE_SAMPLES = 400;
+constexpr unsigned long DOUBLE_TAP_WINDOW_MILLIS = 300;
 
-Adafruit_SSD1306 display;
-bool displayInitialized = false;
+constexpr uint16_t DOWN_MASK = 0b0000000000000010;
+constexpr uint16_t LEFT_MASK = 0b0000000000100000;
+constexpr uint16_t FIRE_MASK = 0b0000000000000100;
+constexpr uint16_t UP_MASK = 0b0000000010000000;
+constexpr uint16_t RIGHT_MASK = 0b0000000001000000;
+constexpr uint16_t MODE_SWITCH_MASK = 0b0000000000010000;
+constexpr uint16_t SPECIAL1_MASK = 0b0000001000000000;
+constexpr uint16_t SPECIAL2_MASK = 0b0000010000000000;
 
 enum Mode {
-    MODE_KEYBOARD = 0,
-    MODE_GAMEPAD = 1,
+    KEYBOARD = 0,
+    GAMEPAD = 1,
     MODE_COUNT = 2
 };
 
-Mode currentMode = MODE_KEYBOARD;
-bool switch1WasPressed = false;
-
-uint16_t JOY_DOWN = 0b0000000000000010;
-uint16_t JOY_LEFT = 0b0000000000100000;
-uint16_t JOY_FIRE = 0b0000000000000100;
-uint16_t JOY_UP = 0b0000000010000000;
-uint16_t JOY_RIGHT = 0b0000000001000000;
-uint16_t SWITCH1 = 0b0000000000010000;
-uint16_t JOY_SPECIAL1 = 0b0000001000000000;
-uint16_t JOY_SPECIAL2 = 0b0000010000000000;
-
-constexpr int debounceSamples = 400;
-constexpr unsigned long doubleTapWindowMillis = 300;
-
+Adafruit_SSD1306 display;
+bool displayInitialized = false;
+Mode currentMode = KEYBOARD;
+bool modeSwitchWasPressed = false;
 uint16_t currentInput = 0;
 uint16_t lastInput = 0;
 uint16_t lastHardwareInput = 0;
 uint16_t pinCounts[9] = {};
-
 unsigned long lastUpPressTime = 0;
 unsigned long lastDownPressTime = 0;
 bool lastUpState = false;
 bool lastDownState = false;
 
-void updateDisplay() {
-    if (displayInitialized) {
-        display.clearDisplay();
-        display.setCursor(0, 0);
+struct Point {
+    int16_t x;
+    int16_t y;
+};
 
-        display.print("Mode: ");
-        display.println(currentMode == MODE_KEYBOARD ? "Keyboard" : "Gamepad");
+Point rotate90Degrees(const int16_t x, const int16_t y, const int16_t times) {
+    int16_t resultX = x;
+    int16_t resultY = y;
 
-        display.print("Inputs: ");
-        for (int i = 10; i >= 0; --i) {
-            display.print(lastInput >> i & 1);
-        }
-        display.display();
+    for (int16_t i = 0; i < times; i++) {
+        const int16_t tempX = resultX;
+        resultX = static_cast<int16_t>(-resultY);
+        resultY = tempX;
+    }
+
+    return {resultX, resultY};
+}
+
+void drawArrowAtAngle(const int16_t centerX,
+                      const int16_t centerY,
+                      const int16_t arrowSize,
+                      const int16_t spacing,
+                      const int16_t degrees,
+                      const bool pressed) {
+    const auto rotations = static_cast<int16_t>(degrees / 90);
+
+    constexpr int16_t tipLocalX = 0;
+    const auto tipLocalY = static_cast<int16_t>(-(arrowSize + spacing));
+    const auto leftLocalX = static_cast<int16_t>(-arrowSize);
+    const auto leftLocalY = static_cast<int16_t>(-spacing);
+    const auto rightLocalX = arrowSize;
+    const auto rightLocalY = static_cast<int16_t>(-spacing);
+
+    const Point tip = rotate90Degrees(tipLocalX, tipLocalY, rotations);
+    const Point left = rotate90Degrees(leftLocalX, leftLocalY, rotations);
+    const Point right = rotate90Degrees(rightLocalX, rightLocalY, rotations);
+
+    const auto tipX = static_cast<int16_t>(centerX + tip.x);
+    const auto tipY = static_cast<int16_t>(centerY + tip.y);
+    const auto leftX = static_cast<int16_t>(centerX + left.x);
+    const auto leftY = static_cast<int16_t>(centerY + left.y);
+    const auto rightX = static_cast<int16_t>(centerX + right.x);
+    const auto rightY = static_cast<int16_t>(centerY + right.y);
+
+    if (pressed) {
+        display.fillTriangle(tipX, tipY, leftX, leftY, rightX, rightY, SSD1306_WHITE);
+    } else {
+        display.drawTriangle(tipX, tipY, leftX, leftY, rightX, rightY, SSD1306_WHITE);
     }
 }
 
-bool isWithinDoubleTapWindow(const unsigned long lastPressTime) {
-    return millis() - lastPressTime < doubleTapWindowMillis;
+void drawUpArrow(const int16_t centerX,
+                 const int16_t centerY,
+                 const int16_t arrowSize,
+                 const int16_t spacing,
+                 const bool pressed) {
+    drawArrowAtAngle(centerX, centerY, arrowSize, spacing, 0, pressed);
+}
+
+void drawDownArrow(const int16_t centerX,
+                   const int16_t centerY,
+                   const int16_t arrowSize,
+                   const int16_t spacing,
+                   const bool pressed) {
+    drawArrowAtAngle(centerX, centerY, arrowSize, spacing, 180, pressed);
+}
+
+void drawLeftArrow(const int16_t centerX,
+                   const int16_t centerY,
+                   const int16_t arrowSize,
+                   const int16_t spacing,
+                   const bool pressed) {
+    drawArrowAtAngle(centerX, centerY, arrowSize, spacing, 270, pressed);
+}
+
+void drawRightArrow(const int16_t centerX,
+                    const int16_t centerY,
+                    const int16_t arrowSize,
+                    const int16_t spacing,
+                    const bool pressed) {
+    drawArrowAtAngle(centerX, centerY, arrowSize, spacing, 90, pressed);
+}
+
+void drawFireButton(const int16_t centerX,
+                    const int16_t centerY,
+                    const int16_t radius,
+                    const bool pressed) {
+    if (pressed) {
+        display.fillCircle(centerX, centerY, radius, SSD1306_WHITE);
+    } else {
+        display.drawCircle(centerX, centerY, radius, SSD1306_WHITE);
+    }
+}
+
+const char *getModeText() {
+    return currentMode == KEYBOARD ? "Keyboard" : "Gamepad";
+}
+
+void updateDisplay() {
+    if (!displayInitialized) {
+        return;
+    }
+
+    constexpr int16_t controlCenterX = 110;
+    constexpr int16_t controlCenterY = 16;
+    constexpr int16_t arrowSize = 6;
+    constexpr int16_t arrowSpacing = 8;
+    constexpr int16_t fireButtonRadius = 3;
+
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.print("Mode: ");
+    display.println(getModeText());
+
+    drawUpArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & UP_MASK);
+    drawDownArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & DOWN_MASK);
+    drawLeftArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & LEFT_MASK);
+    drawRightArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & RIGHT_MASK);
+    drawFireButton(controlCenterX, controlCenterY, fireButtonRadius, lastInput & FIRE_MASK);
+
+    display.display();
+}
+
+bool isWithinDoubleTapWindow(unsigned long lastPressTime) {
+    return millis() - lastPressTime < DOUBLE_TAP_WINDOW_MILLIS;
 }
 
 bool isPressed(uint16_t input, uint16_t mask) {
@@ -66,16 +169,15 @@ bool isPressed(uint16_t input, uint16_t mask) {
 }
 
 bool hasOtherInputsActive(uint16_t input, uint16_t excludeMask) {
-    const uint16_t otherInputs = input & ~excludeMask;
-    return otherInputs != 0;
+    return (input & ~excludeMask) != 0;
 }
 
 void handleUpDoubleTap() {
-    const bool currentUpState = isPressed(currentInput, JOY_UP);
+    bool currentUpState = isPressed(currentInput, UP_MASK);
 
     if (currentUpState && !lastUpState) {
-        if (!hasOtherInputsActive(currentInput, JOY_UP) && isWithinDoubleTapWindow(lastUpPressTime)) {
-            currentInput |= JOY_SPECIAL1;
+        if (!hasOtherInputsActive(currentInput, UP_MASK) && isWithinDoubleTapWindow(lastUpPressTime)) {
+            currentInput |= SPECIAL1_MASK;
             lastUpPressTime = 0;
         } else {
             lastUpPressTime = millis();
@@ -86,11 +188,11 @@ void handleUpDoubleTap() {
 }
 
 void handleDownDoubleTap() {
-    const bool currentDownState = isPressed(currentInput, JOY_DOWN);
+    bool currentDownState = isPressed(currentInput, DOWN_MASK);
 
     if (currentDownState && !lastDownState) {
-        if (!hasOtherInputsActive(currentInput, JOY_DOWN) && isWithinDoubleTapWindow(lastDownPressTime)) {
-            currentInput |= JOY_SPECIAL2;
+        if (!hasOtherInputsActive(currentInput, DOWN_MASK) && isWithinDoubleTapWindow(lastDownPressTime)) {
+            currentInput |= SPECIAL2_MASK;
             lastDownPressTime = 0;
         } else {
             lastDownPressTime = millis();
@@ -100,55 +202,52 @@ void handleDownDoubleTap() {
     lastDownState = currentDownState;
 }
 
-void handleModeSwitch() {
-    const bool switch1Pressed = isPressed(currentInput, SWITCH1);
+void toggleMode() {
+    currentMode = (currentMode == KEYBOARD) ? GAMEPAD : KEYBOARD;
+}
 
-    if (switch1Pressed && !switch1WasPressed) {
-        currentMode = (currentMode == MODE_KEYBOARD) ? MODE_GAMEPAD : MODE_KEYBOARD;
+void handleModeSwitch() {
+    bool modeSwitchPressed = isPressed(currentInput, MODE_SWITCH_MASK);
+
+    if (modeSwitchPressed && !modeSwitchWasPressed) {
+        toggleMode();
         if (displayInitialized) {
             updateDisplay();
         }
     }
-    switch1WasPressed = switch1Pressed;
+    modeSwitchWasPressed = modeSwitchPressed;
+}
+
+void setKeyState(uint16_t mask, KeyboardKeycode key) {
+    if (lastInput & mask) {
+        Keyboard.add(key);
+    } else {
+        Keyboard.remove(key);
+    }
+}
+
+void setCharState(uint16_t mask, char character) {
+    if (lastInput & mask) {
+        Keyboard.add(character);
+    } else {
+        Keyboard.remove(character);
+    }
 }
 
 void sendKeyboardOutput() {
-    if (lastInput & JOY_UP) {
-        Keyboard.add(KEY_UP_ARROW);
-    } else {
-        Keyboard.remove(KEY_UP_ARROW);
-    }
-    if (lastInput & JOY_DOWN) {
-        Keyboard.add(KEY_DOWN_ARROW);
-    } else {
-        Keyboard.remove(KEY_DOWN_ARROW);
-    }
-    if (lastInput & JOY_LEFT) {
-        Keyboard.add(KEY_LEFT_ARROW);
-    } else {
-        Keyboard.remove(KEY_LEFT_ARROW);
-    }
-    if (lastInput & JOY_RIGHT) {
-        Keyboard.add(KEY_RIGHT_ARROW);
-    } else {
-        Keyboard.remove(KEY_RIGHT_ARROW);
-    }
-    if (lastInput & JOY_FIRE) {
-        Keyboard.add(' ');
-    } else {
-        Keyboard.remove(' ');
-    }
-    if (lastInput & JOY_SPECIAL1) {
-        Keyboard.add('e');
-    } else {
-        Keyboard.remove('e');
-    }
-    if (lastInput & JOY_SPECIAL2) {
-        Keyboard.add('q');
-    } else {
-        Keyboard.remove('q');
-    }
+    setKeyState(UP_MASK, KEY_UP_ARROW);
+    setKeyState(DOWN_MASK, KEY_DOWN_ARROW);
+    setKeyState(LEFT_MASK, KEY_LEFT_ARROW);
+    setKeyState(RIGHT_MASK, KEY_RIGHT_ARROW);
+    setCharState(FIRE_MASK, ' ');
+    setCharState(SPECIAL1_MASK, 'e');
+    setCharState(SPECIAL2_MASK, 'q');
     Keyboard.send();
+}
+
+bool gamepadStateChanged(int16_t xAxis, int16_t yAxis, uint8_t buttons,
+                         int16_t lastXAxis, int16_t lastYAxis, uint8_t lastButtons) {
+    return xAxis != lastXAxis || yAxis != lastYAxis || buttons != lastButtons;
 }
 
 void sendGamepadOutput() {
@@ -160,16 +259,16 @@ void sendGamepadOutput() {
     int16_t yAxis = 0;
     uint8_t buttons = 0;
 
-    if (lastInput & JOY_LEFT) xAxis = -32767;
-    if (lastInput & JOY_RIGHT) xAxis = 32767;
-    if (lastInput & JOY_UP) yAxis = -32767;
-    if (lastInput & JOY_DOWN) yAxis = 32767;
+    if (lastInput & LEFT_MASK) xAxis = -32767;
+    if (lastInput & RIGHT_MASK) xAxis = 32767;
+    if (lastInput & UP_MASK) yAxis = -32767;
+    if (lastInput & DOWN_MASK) yAxis = 32767;
 
-    if (lastInput & JOY_FIRE) buttons |= 0x01;
-    if (lastInput & JOY_SPECIAL1) buttons |= 0x02;
-    if (lastInput & JOY_SPECIAL2) buttons |= 0x04;
+    if (lastInput & FIRE_MASK) buttons |= 0x01;
+    if (lastInput & SPECIAL1_MASK) buttons |= 0x02;
+    if (lastInput & SPECIAL2_MASK) buttons |= 0x04;
 
-    if (xAxis != lastXAxis || yAxis != lastYAxis || buttons != lastButtons) {
+    if (gamepadStateChanged(xAxis, yAxis, buttons, lastXAxis, lastYAxis, lastButtons)) {
         Gamepad.xAxis(xAxis);
         Gamepad.yAxis(yAxis);
         Gamepad.buttons(buttons);
@@ -181,16 +280,15 @@ void sendGamepadOutput() {
 }
 
 void sendOutput() {
-    if (currentMode == MODE_KEYBOARD) {
+    if (currentMode == KEYBOARD) {
         sendKeyboardOutput();
     } else {
         sendGamepadOutput();
     }
 }
 
-uint16_t readHardwareInput() {
-    memset(pinCounts, 0, sizeof(pinCounts));
-    for (int sample = 0; sample < debounceSamples; ++sample) {
+void samplePins() {
+    for (int sample = 0; sample < DEBOUNCE_SAMPLES; ++sample) {
         for (uint8_t pin = 1; pin <= 8; pin++) {
             if (digitalRead(pin) == LOW) {
                 pinCounts[pin]++;
@@ -200,67 +298,94 @@ uint16_t readHardwareInput() {
             pinCounts[0]++;
         }
     }
+}
 
-    uint16_t hardwareInput = 0;
+bool isPinActive(uint8_t pin) {
+    return pinCounts[pin] > DEBOUNCE_SAMPLES / 2;
+}
+
+uint16_t buildInputState() {
+    uint16_t inputState = 0;
     for (uint8_t pin = 0; pin <= 8; pin++) {
-        if (pinCounts[pin] > debounceSamples / 2) {
-            hardwareInput |= 1 << pin;
+        if (isPinActive(pin)) {
+            inputState |= 1 << pin;
         }
     }
-    return hardwareInput;
+    return inputState;
+}
+
+uint16_t readHardwareInput() {
+    memset(pinCounts, 0, sizeof(pinCounts));
+    samplePins();
+    return buildInputState();
+}
+
+void processInput(uint16_t hardwareInput) {
+    currentInput = hardwareInput;
+    handleModeSwitch();
+    handleUpDoubleTap();
+    handleDownDoubleTap();
+    lastHardwareInput = hardwareInput;
+    lastInput = currentInput;
+    sendOutput();
+
+    if (displayInitialized) {
+        updateDisplay();
+    }
 }
 
 void readPins() {
-    const uint16_t hardwareInput = readHardwareInput();
+    uint16_t hardwareInput = readHardwareInput();
 
     if (hardwareInput != lastHardwareInput) {
-        currentInput = hardwareInput;
-
-        handleModeSwitch();
-        handleUpDoubleTap();
-        handleDownDoubleTap();
-
-        lastHardwareInput = hardwareInput;
-        lastInput = currentInput;
-        sendOutput();
-
-        if (displayInitialized) {
-            updateDisplay();
-        }
+        processInput(hardwareInput);
     }
 }
 
-bool initializeDisplay() {
-    if (!displayInitialized) {
-        delay(100);
-        Wire.begin();
-        delay(50);
-        display = Adafruit_SSD1306(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
-        delay(50);
-        displayInitialized = display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+void configurePin3() {
+    PORT->Group[PORTA].DIRCLR.reg = PORT_PA03;
+    PORT->Group[PORTA].PINCFG[3].bit.INEN = 1;
+    PORT->Group[PORTA].PINCFG[3].bit.PULLEN = 1;
+    PORT->Group[PORTA].OUTSET.reg = PORT_PA03;
+}
+
+void configurePins() {
+    configurePin3();
+    for (int pin = PIN_PA00; pin <= PIN_PA07; ++pin) {
+        pinMode(pin, INPUT_PULLUP);
     }
+}
+
+void showWelcomeMessage() {
+    display.clearDisplay();
+    display.setTextSize(1);
+    display.setTextColor(SSD1306_WHITE);
+    display.setCursor(0, 0);
+    display.println("Join the joyride.");
+    display.display();
+}
+
+bool initializeDisplay() {
+    if (displayInitialized) {
+        return true;
+    }
+
+    delay(100);
+    Wire.begin();
+    delay(50);
+    display = Adafruit_SSD1306(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+    delay(50);
+    displayInitialized = display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
     return displayInitialized;
 }
 
 void setup() {
     Keyboard.begin();
     Gamepad.begin();
-
-    PORT->Group[PORTA].DIRCLR.reg = PORT_PA03;
-    PORT->Group[PORTA].PINCFG[3].bit.INEN = 1;
-    PORT->Group[PORTA].PINCFG[3].bit.PULLEN = 1;
-    PORT->Group[PORTA].OUTSET.reg = PORT_PA03;
-    for (int pin = PIN_PA00; pin <= PIN_PA07; ++pin) {
-        pinMode(pin, INPUT_PULLUP);
-    }
+    configurePins();
 
     if (initializeDisplay()) {
-        display.clearDisplay();
-        display.setTextSize(1);
-        display.setTextColor(SSD1306_WHITE);
-        display.setCursor(0, 0);
-        display.println("Join the joyride.");
-        display.display();
+        showWelcomeMessage();
     }
 }
 
