@@ -7,24 +7,75 @@
 #define SCREEN_HEIGHT 32
 #define OLED_RESET    (-1)
 
-Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
-
+Adafruit_SSD1306 display;
 bool displayInitialized = false;
 
-uint8_t JOY_DOWN = 0b00000010;
-uint8_t JOY_LEFT = 0b00100000;
-uint8_t JOY_FIRE = 0b00000100;
-uint8_t JOY_UP = 0b10000000;
-uint8_t JOY_RIGHT = 0b01000000;
-uint8_t SWITCH1 = 0b00010000;
-uint8_t SWITCH2 = 0b00001000;
-uint8_t SWITCH3 = 0b00000001;
+uint16_t JOY_DOWN = 0b0000000000000010;
+uint16_t JOY_LEFT = 0b0000000000100000;
+uint16_t JOY_FIRE = 0b0000000000000100;
+uint16_t JOY_UP = 0b0000000010000000;
+uint16_t JOY_RIGHT = 0b0000000001000000;
+uint16_t SWITCH1 = 0b0000000000010000;
+uint16_t SWITCH2 = 0b0000000000001000;
+uint16_t SWITCH3 = 0b0000000000000001;
+uint16_t JOY_SPECIAL1 = 0b0000001000000000;
+uint16_t JOY_SPECIAL2 = 0b0000010000000000;
 
-constexpr int debounceSamples = 200;
+constexpr int debounceSamples = 400;
+constexpr unsigned long doubleTapWindowMillis = 300;
 
-volatile uint16_t currentInput = 0;
-volatile uint16_t lastInput = 0;
+uint16_t currentInput = 0;
+uint16_t lastInput = 0;
+uint16_t lastHardwareInput = 0;
 uint16_t pinCounts[9] = {};
+
+unsigned long lastUpPressTime = 0;
+unsigned long lastDownPressTime = 0;
+bool lastUpState = false;
+bool lastDownState = false;
+
+bool isWithinDoubleTapWindow(const unsigned long lastPressTime) {
+    return millis() - lastPressTime < doubleTapWindowMillis;
+}
+
+bool isPressed(uint16_t input, uint16_t mask) {
+    return input & mask;
+}
+
+bool hasOtherInputsActive(uint16_t input, uint16_t excludeMask) {
+    const uint16_t otherInputs = input & ~excludeMask;
+    return otherInputs != 0;
+}
+
+void handleUpDoubleTap() {
+    const bool currentUpState = isPressed(currentInput, JOY_UP);
+
+    if (currentUpState && !lastUpState) {
+        if (!hasOtherInputsActive(currentInput, JOY_UP) && isWithinDoubleTapWindow(lastUpPressTime)) {
+            currentInput |= JOY_SPECIAL1;
+            lastUpPressTime = 0;
+        } else {
+            lastUpPressTime = millis();
+        }
+    }
+
+    lastUpState = currentUpState;
+}
+
+void handleDownDoubleTap() {
+    const bool currentDownState = isPressed(currentInput, JOY_DOWN);
+
+    if (currentDownState && !lastDownState) {
+        if (!hasOtherInputsActive(currentInput, JOY_DOWN) && isWithinDoubleTapWindow(lastDownPressTime)) {
+            currentInput |= JOY_SPECIAL2;
+            lastDownPressTime = 0;
+        } else {
+            lastDownPressTime = millis();
+        }
+    }
+
+    lastDownState = currentDownState;
+}
 
 void sendKeystrokes() {
     if (lastInput & JOY_UP) {
@@ -52,6 +103,16 @@ void sendKeystrokes() {
     } else {
         BootKeyboard.remove(KEY_SPACE);
     }
+    if (lastInput & JOY_SPECIAL1) {
+        BootKeyboard.add(KEY_E);
+    } else {
+        BootKeyboard.remove(KEY_E);
+    }
+    if (lastInput & JOY_SPECIAL2) {
+        BootKeyboard.add(KEY_Q);
+    } else {
+        BootKeyboard.remove(KEY_Q);
+    }
     if (lastInput & SWITCH1) {
         BootKeyboard.add(KEY_1);
     } else {
@@ -70,11 +131,10 @@ void sendKeystrokes() {
     BootKeyboard.send();
 }
 
-void readPins() {
-    currentInput = 0;
+uint16_t readHardwareInput() {
     memset(pinCounts, 0, sizeof(pinCounts));
     for (int sample = 0; sample < debounceSamples; ++sample) {
-        for (uint8_t pin = 0; pin <= 8; pin++) {
+        for (uint8_t pin = 1; pin <= 8; pin++) {
             if (digitalRead(pin) == LOW) {
                 pinCounts[pin]++;
             }
@@ -84,24 +144,40 @@ void readPins() {
         }
     }
 
-    currentInput = 0;
+    uint16_t hardwareInput = 0;
     for (uint8_t pin = 0; pin <= 8; pin++) {
-        if (pinCounts[pin] > debounceSamples / 5) {
-            currentInput |= 1 << pin;
+        if (pinCounts[pin] > debounceSamples / 2) {
+            hardwareInput |= 1 << pin;
         }
     }
+    return hardwareInput;
+}
 
-    if (currentInput != lastInput) {
+void updateDisplay() {
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.print("Inputs: ");
+    for (int i = 10; i >= 0; --i) {
+        display.print(lastInput >> i & 1);
+    }
+    display.display();
+}
+
+void readPins() {
+    const uint16_t hardwareInput = readHardwareInput();
+
+    if (hardwareInput != lastHardwareInput) {
+        currentInput = hardwareInput;
+
+        handleUpDoubleTap();
+        handleDownDoubleTap();
+
+        lastHardwareInput = hardwareInput;
         lastInput = currentInput;
         sendKeystrokes();
+
         if (displayInitialized) {
-            display.clearDisplay();
-            display.setCursor(0, 0);
-            display.print("Inputs: ");
-            for (int i = 7; i >= 0; --i) {
-                display.print(lastInput >> i & 1);
-            }
-            display.display();
+            updateDisplay();
         }
     }
 }
@@ -115,9 +191,9 @@ void setup() {
     PORT->Group[PORTA].OUTSET.reg = PORT_PA03;
     for (int pin = PIN_PA00; pin <= PIN_PA07; ++pin) {
         pinMode(pin, INPUT_PULLUP);
-        attachInterrupt(digitalPinToInterrupt(pin), readPins, CHANGE);
     }
 
+    display = Adafruit_SSD1306(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
     displayInitialized = display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
     if (displayInitialized) {
         display.clearDisplay();
@@ -130,4 +206,5 @@ void setup() {
 }
 
 void loop() {
+    readPins();
 }
