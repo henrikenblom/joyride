@@ -2,6 +2,7 @@
 #include "HID-Project.h"
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
+#include "logo.h"
 
 constexpr int SCREEN_WIDTH = 128;
 constexpr int SCREEN_HEIGHT = 32;
@@ -17,6 +18,7 @@ constexpr uint16_t RIGHT_MASK = 0b0000000001000000;
 constexpr uint16_t MODE_SWITCH_MASK = 0b0000000000010000;
 constexpr uint16_t SPECIAL1_MASK = 0b0000001000000000;
 constexpr uint16_t SPECIAL2_MASK = 0b0000010000000000;
+
 
 enum Mode {
     KEYBOARD = 0,
@@ -358,10 +360,7 @@ void configurePins() {
 
 void showWelcomeMessage() {
     display.clearDisplay();
-    display.setTextSize(1);
-    display.setTextColor(SSD1306_WHITE);
-    display.setCursor(0, 0);
-    display.println("Join the joyride.");
+    display.drawBitmap(0, 0, LOGO, LOGO_WIDTH, LOGO_HEIGHT, SSD1306_WHITE);
     display.display();
 }
 
