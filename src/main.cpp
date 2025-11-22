@@ -182,6 +182,18 @@ void readPins() {
     }
 }
 
+bool initializeDisplay() {
+    if (!displayInitialized) {
+        delay(100);
+        Wire.begin();
+        delay(50);
+        display = Adafruit_SSD1306(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+        delay(50);
+        displayInitialized = display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+    }
+    return displayInitialized;
+}
+
 void setup() {
     BootKeyboard.begin();
     BootKeyboard.releaseAll();
@@ -193,9 +205,7 @@ void setup() {
         pinMode(pin, INPUT_PULLUP);
     }
 
-    display = Adafruit_SSD1306(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
-    displayInitialized = display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
-    if (displayInitialized) {
+    if (initializeDisplay()) {
         display.clearDisplay();
         display.setTextSize(1);
         display.setTextColor(SSD1306_WHITE);
