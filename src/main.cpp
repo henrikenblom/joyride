@@ -2,6 +2,7 @@
 #include "HID-Project.h"
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
+#include <FlashStorage.h>
 #include "logo.h"
 
 constexpr int SCREEN_WIDTH = 128;
@@ -29,6 +30,13 @@ enum Mode {
     GAMEPAD = 1,
     MODE_COUNT = 2
 };
+
+struct Settings {
+    bool valid;
+    Mode mode;
+};
+
+FlashStorage(settingsStorage, Settings);
 
 struct Point {
     int16_t x;
@@ -270,8 +278,24 @@ void handleDownDoubleTap() {
     lastDownState = currentDownState;
 }
 
+void saveMode() {
+    Settings settings;
+    settings.valid = true;
+    settings.mode = currentMode;
+    settingsStorage.write(settings);
+}
+
+Mode loadMode() {
+    Settings settings = settingsStorage.read();
+    if (settings.valid) {
+        return settings.mode;
+    }
+    return KEYBOARD;
+}
+
 void toggleMode() {
     currentMode = currentMode == KEYBOARD ? GAMEPAD : KEYBOARD;
+    saveMode();
 }
 
 void resetStats() {
@@ -515,6 +539,8 @@ void setup() {
     Keyboard.begin();
     Gamepad.begin();
     configurePins();
+
+    currentMode = loadMode();
 
     if (initializeDisplay()) {
         showSplash();
