@@ -6,19 +6,21 @@
 
 constexpr int SCREEN_WIDTH = 128;
 constexpr int SCREEN_HEIGHT = 32;
-constexpr int NC = -1;
+constexpr int OLED_RESET = -1;
 constexpr int DEBOUNCE_SAMPLES = 400;
 constexpr unsigned long DOUBLE_TAP_WINDOW_MILLIS = 300;
-constexpr int GAMEPAD_MAX = 32767;
-
+constexpr unsigned long LONG_PRESS_DURATION_MILLIS = 2000;
+constexpr int16_t GAMEPAD_MAX = 32767;
 constexpr uint16_t DOWN_MASK = 0b0000000000000010;
-constexpr uint16_t LEFT_MASK = 0b0000000000100000;
 constexpr uint16_t FIRE_MASK = 0b0000000000000100;
-constexpr uint16_t UP_MASK = 0b0000000010000000;
-constexpr uint16_t RIGHT_MASK = 0b0000000001000000;
+constexpr uint16_t SWITCH3_MASK = 0b0000000000001000;
 constexpr uint16_t MODE_SWITCH_MASK = 0b0000000000010000;
+constexpr uint16_t LEFT_MASK = 0b0000000000100000;
+constexpr uint16_t RIGHT_MASK = 0b0000000001000000;
+constexpr uint16_t UP_MASK = 0b0000000010000000;
 constexpr uint16_t SPECIAL1_MASK = 0b0000001000000000;
 constexpr uint16_t SPECIAL2_MASK = 0b0000010000000000;
+constexpr uint16_t DIRECTION_MASK = UP_MASK | DOWN_MASK | LEFT_MASK | RIGHT_MASK;
 
 enum Mode {
     KEYBOARD = 0,
@@ -32,19 +34,26 @@ struct Point {
 };
 
 Adafruit_SSD1306 display;
-unsigned long loopStartTime;
-static bool displayUpdatedAtLeastOnce = false;
 bool displayInitialized = false;
-Mode currentMode = KEYBOARD;
-bool modeSwitchWasPressed = false;
+unsigned long loopStartTime;
+bool displayUpdatedAtLeastOnce = false;
 uint16_t currentInput = 0;
 uint16_t lastInput = 0;
 uint16_t lastHardwareInput = 0;
-uint16_t pinCounts[9] = {};
+uint16_t pinSampleCount[9] = {};
+Mode currentMode = KEYBOARD;
+bool modeSwitchWasPressed = false;
 unsigned long lastUpPressTime = 0;
 unsigned long lastDownPressTime = 0;
 bool lastUpState = false;
 bool lastDownState = false;
+unsigned long fireButtonTotalMillis = 0;
+unsigned long fireButtonPressStartTime = 0;
+bool fireButtonWasPressed = false;
+unsigned long directionActivationCount = 0;
+unsigned long fireButtonActivationCount = 0;
+bool switch3WasPressed = false;
+unsigned long switch3PressStartTime = 0;
 
 Point rotate90Degrees(const int16_t x, const int16_t y, const int16_t times) {
     int16_t resultX = x;
@@ -139,6 +148,25 @@ const char *getModeText() {
     return currentMode == KEYBOARD ? "Keyboard" : "Gamepad";
 }
 
+unsigned long getTotalFireButtonTime() {
+    unsigned long total = fireButtonTotalMillis;
+    if (fireButtonWasPressed) {
+        total += millis() - fireButtonPressStartTime;
+    }
+    return total;
+}
+
+void displayStatistics() {
+    display.setCursor(0, 8);
+    display.print("Fire: ");
+    display.println(fireButtonActivationCount);
+    display.print("      ");
+    display.print(getTotalFireButtonTime() / 1000);
+    display.println("s");
+    display.print("Dirs: ");
+    display.println(directionActivationCount);
+}
+
 void updateDisplay() {
     if (!displayInitialized) {
         return;
@@ -160,6 +188,8 @@ void updateDisplay() {
     drawLeftArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & LEFT_MASK);
     drawRightArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & RIGHT_MASK);
     drawFireButton(controlCenterX, controlCenterY, fireButtonRadius, lastInput & FIRE_MASK);
+
+    displayStatistics();
 
     display.display();
 }
@@ -210,6 +240,13 @@ void toggleMode() {
     currentMode = currentMode == KEYBOARD ? GAMEPAD : KEYBOARD;
 }
 
+void resetStats() {
+    fireButtonTotalMillis = 0;
+    fireButtonActivationCount = 0;
+    fireButtonPressStartTime = millis();
+    directionActivationCount = 0;
+}
+
 void handleModeSwitch() {
     const bool modeSwitchPressed = isPressed(currentInput, MODE_SWITCH_MASK);
 
@@ -220,6 +257,23 @@ void handleModeSwitch() {
         }
     }
     modeSwitchWasPressed = modeSwitchPressed;
+}
+
+void handleSwitch3() {
+    const bool switch3Pressed = isPressed(currentInput, SWITCH3_MASK);
+
+    if (switch3Pressed && !switch3WasPressed) {
+        switch3PressStartTime = millis();
+    } else if (switch3Pressed && switch3WasPressed) {
+        if (millis() - switch3PressStartTime >= LONG_PRESS_DURATION_MILLIS) {
+            resetStats();
+            if (displayInitialized) {
+                updateDisplay();
+            }
+            switch3PressStartTime = millis();
+        }
+    }
+    switch3WasPressed = switch3Pressed;
 }
 
 void setKeyState(const uint16_t mask, const KeyboardKeycode key) {
@@ -287,23 +341,27 @@ void samplePins() {
     for (int sample = 0; sample < DEBOUNCE_SAMPLES; ++sample) {
         for (uint8_t pin = 1; pin <= 8; pin++) {
             if (digitalRead(pin) == LOW) {
-                pinCounts[pin]++;
+                pinSampleCount[pin]++;
             }
         }
         if (!(PORT->Group[PORTA].IN.reg & PORT_PA03)) {
-            pinCounts[0]++;
+            pinSampleCount[3]++;
         }
     }
 }
 
 bool isPinActive(const uint8_t pin) {
-    return pinCounts[pin] > DEBOUNCE_SAMPLES / 2;
+    return pinSampleCount[pin] > DEBOUNCE_SAMPLES / 2;
 }
 
 uint16_t buildInputState() {
     uint16_t inputState = 0;
-    for (uint8_t pin = 0; pin <= 8; pin++) {
-        if (isPinActive(pin)) {
+    for (uint8_t pin = 1; pin <= 8; pin++) {
+        if (pin == 3) {
+            if (isPinActive(3)) {
+                inputState |= 1 << 3;
+            }
+        } else if (isPinActive(pin)) {
             inputState |= 1 << pin;
         }
     }
@@ -311,16 +369,41 @@ uint16_t buildInputState() {
 }
 
 uint16_t readHardwareInput() {
-    memset(pinCounts, 0, sizeof(pinCounts));
+    memset(pinSampleCount, 0, sizeof(pinSampleCount));
     samplePins();
     return buildInputState();
 }
 
+void updateFireButtonStatistics() {
+    const bool fireButtonPressed = currentInput & FIRE_MASK;
+    if (fireButtonPressed && !fireButtonWasPressed) {
+        fireButtonPressStartTime = millis();
+        fireButtonActivationCount++;
+    } else if (!fireButtonPressed && fireButtonWasPressed) {
+        fireButtonTotalMillis += millis() - fireButtonPressStartTime;
+    }
+    fireButtonWasPressed = fireButtonPressed;
+}
+
+void updateDirectionStatistics() {
+    const bool directionPressed = currentInput & DIRECTION_MASK;
+    const bool directionWasPressedBefore = lastInput & DIRECTION_MASK;
+    if (directionPressed && !directionWasPressedBefore) {
+        directionActivationCount++;
+    }
+}
+
 void processInput(const uint16_t hardwareInput) {
     currentInput = hardwareInput;
+
     handleModeSwitch();
+    handleSwitch3();
     handleUpDoubleTap();
     handleDownDoubleTap();
+
+    updateFireButtonStatistics();
+    updateDirectionStatistics();
+
     lastHardwareInput = hardwareInput;
     lastInput = currentInput;
     sendOutput();
@@ -330,11 +413,23 @@ void processInput(const uint16_t hardwareInput) {
     }
 }
 
+void handleUnchangedInput(const uint16_t hardwareInput) {
+    if (switch3WasPressed) {
+        currentInput = hardwareInput;
+        handleSwitch3();
+    }
+    if (fireButtonWasPressed && displayInitialized) {
+        updateDisplay();
+    }
+}
+
 void readPins() {
     const uint16_t hardwareInput = readHardwareInput();
 
     if (hardwareInput != lastHardwareInput) {
         processInput(hardwareInput);
+    } else {
+        handleUnchangedInput(hardwareInput);
     }
 }
 
@@ -371,7 +466,7 @@ bool initializeDisplay() {
     delay(100);
     Wire.begin();
     delay(50);
-    display = Adafruit_SSD1306(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, NC);
+    display = Adafruit_SSD1306(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
     delay(50);
     displayInitialized = display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
     display.setTextSize(1);
