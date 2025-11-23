@@ -6,9 +6,10 @@
 
 constexpr int SCREEN_WIDTH = 128;
 constexpr int SCREEN_HEIGHT = 32;
-constexpr int OLED_RESET = -1;
+constexpr int NC = -1;
 constexpr int DEBOUNCE_SAMPLES = 400;
 constexpr unsigned long DOUBLE_TAP_WINDOW_MILLIS = 300;
+constexpr int GAMEPAD_MAX = 32767;
 
 constexpr uint16_t DOWN_MASK = 0b0000000000000010;
 constexpr uint16_t LEFT_MASK = 0b0000000000100000;
@@ -19,14 +20,20 @@ constexpr uint16_t MODE_SWITCH_MASK = 0b0000000000010000;
 constexpr uint16_t SPECIAL1_MASK = 0b0000001000000000;
 constexpr uint16_t SPECIAL2_MASK = 0b0000010000000000;
 
-
 enum Mode {
     KEYBOARD = 0,
     GAMEPAD = 1,
     MODE_COUNT = 2
 };
 
+struct Point {
+    int16_t x;
+    int16_t y;
+};
+
 Adafruit_SSD1306 display;
+unsigned long loopStartTime;
+static bool displayUpdatedAtLeastOnce = false;
 bool displayInitialized = false;
 Mode currentMode = KEYBOARD;
 bool modeSwitchWasPressed = false;
@@ -38,11 +45,6 @@ unsigned long lastUpPressTime = 0;
 unsigned long lastDownPressTime = 0;
 bool lastUpState = false;
 bool lastDownState = false;
-
-struct Point {
-    int16_t x;
-    int16_t y;
-};
 
 Point rotate90Degrees(const int16_t x, const int16_t y, const int16_t times) {
     int16_t resultX = x;
@@ -162,20 +164,20 @@ void updateDisplay() {
     display.display();
 }
 
-bool isWithinDoubleTapWindow(unsigned long lastPressTime) {
+bool isWithinDoubleTapWindow(const unsigned long lastPressTime) {
     return millis() - lastPressTime < DOUBLE_TAP_WINDOW_MILLIS;
 }
 
-bool isPressed(uint16_t input, uint16_t mask) {
+bool isPressed(const uint16_t input, const uint16_t mask) {
     return input & mask;
 }
 
-bool hasOtherInputsActive(uint16_t input, uint16_t excludeMask) {
+bool hasOtherInputsActive(const uint16_t input, const uint16_t excludeMask) {
     return (input & ~excludeMask) != 0;
 }
 
 void handleUpDoubleTap() {
-    bool currentUpState = isPressed(currentInput, UP_MASK);
+    const bool currentUpState = isPressed(currentInput, UP_MASK);
 
     if (currentUpState && !lastUpState) {
         if (!hasOtherInputsActive(currentInput, UP_MASK) && isWithinDoubleTapWindow(lastUpPressTime)) {
@@ -190,7 +192,7 @@ void handleUpDoubleTap() {
 }
 
 void handleDownDoubleTap() {
-    bool currentDownState = isPressed(currentInput, DOWN_MASK);
+    const bool currentDownState = isPressed(currentInput, DOWN_MASK);
 
     if (currentDownState && !lastDownState) {
         if (!hasOtherInputsActive(currentInput, DOWN_MASK) && isWithinDoubleTapWindow(lastDownPressTime)) {
@@ -205,11 +207,11 @@ void handleDownDoubleTap() {
 }
 
 void toggleMode() {
-    currentMode = (currentMode == KEYBOARD) ? GAMEPAD : KEYBOARD;
+    currentMode = currentMode == KEYBOARD ? GAMEPAD : KEYBOARD;
 }
 
 void handleModeSwitch() {
-    bool modeSwitchPressed = isPressed(currentInput, MODE_SWITCH_MASK);
+    const bool modeSwitchPressed = isPressed(currentInput, MODE_SWITCH_MASK);
 
     if (modeSwitchPressed && !modeSwitchWasPressed) {
         toggleMode();
@@ -220,19 +222,11 @@ void handleModeSwitch() {
     modeSwitchWasPressed = modeSwitchPressed;
 }
 
-void setKeyState(uint16_t mask, KeyboardKeycode key) {
+void setKeyState(const uint16_t mask, const KeyboardKeycode key) {
     if (lastInput & mask) {
         Keyboard.add(key);
     } else {
         Keyboard.remove(key);
-    }
-}
-
-void setCharState(uint16_t mask, char character) {
-    if (lastInput & mask) {
-        Keyboard.add(character);
-    } else {
-        Keyboard.remove(character);
     }
 }
 
@@ -241,14 +235,14 @@ void sendKeyboardOutput() {
     setKeyState(DOWN_MASK, KEY_DOWN_ARROW);
     setKeyState(LEFT_MASK, KEY_LEFT_ARROW);
     setKeyState(RIGHT_MASK, KEY_RIGHT_ARROW);
-    setCharState(FIRE_MASK, ' ');
-    setCharState(SPECIAL1_MASK, 'e');
-    setCharState(SPECIAL2_MASK, 'q');
+    setKeyState(FIRE_MASK, KEY_SPACE);
+    setKeyState(SPECIAL1_MASK, KEY_E);
+    setKeyState(SPECIAL2_MASK, KEY_Q);
     Keyboard.send();
 }
 
-bool gamepadStateChanged(int16_t xAxis, int16_t yAxis, uint8_t buttons,
-                         int16_t lastXAxis, int16_t lastYAxis, uint8_t lastButtons) {
+bool gamepadStateChanged(const int16_t xAxis, const int16_t yAxis, const uint8_t buttons,
+                         const int16_t lastXAxis, const int16_t lastYAxis, const uint8_t lastButtons) {
     return xAxis != lastXAxis || yAxis != lastYAxis || buttons != lastButtons;
 }
 
@@ -261,10 +255,10 @@ void sendGamepadOutput() {
     int16_t yAxis = 0;
     uint8_t buttons = 0;
 
-    if (lastInput & LEFT_MASK) xAxis = -32767;
-    if (lastInput & RIGHT_MASK) xAxis = 32767;
-    if (lastInput & UP_MASK) yAxis = -32767;
-    if (lastInput & DOWN_MASK) yAxis = 32767;
+    if (lastInput & LEFT_MASK) xAxis = -GAMEPAD_MAX;
+    if (lastInput & RIGHT_MASK) xAxis = GAMEPAD_MAX;
+    if (lastInput & UP_MASK) yAxis = -GAMEPAD_MAX;
+    if (lastInput & DOWN_MASK) yAxis = GAMEPAD_MAX;
 
     if (lastInput & FIRE_MASK) buttons |= 0x01;
     if (lastInput & SPECIAL1_MASK) buttons |= 0x02;
@@ -302,7 +296,7 @@ void samplePins() {
     }
 }
 
-bool isPinActive(uint8_t pin) {
+bool isPinActive(const uint8_t pin) {
     return pinCounts[pin] > DEBOUNCE_SAMPLES / 2;
 }
 
@@ -322,7 +316,7 @@ uint16_t readHardwareInput() {
     return buildInputState();
 }
 
-void processInput(uint16_t hardwareInput) {
+void processInput(const uint16_t hardwareInput) {
     currentInput = hardwareInput;
     handleModeSwitch();
     handleUpDoubleTap();
@@ -337,7 +331,7 @@ void processInput(uint16_t hardwareInput) {
 }
 
 void readPins() {
-    uint16_t hardwareInput = readHardwareInput();
+    const uint16_t hardwareInput = readHardwareInput();
 
     if (hardwareInput != lastHardwareInput) {
         processInput(hardwareInput);
@@ -358,9 +352,14 @@ void configurePins() {
     }
 }
 
-void showWelcomeMessage() {
+void showSplash() {
     display.clearDisplay();
-    display.drawBitmap(0, 0, LOGO, LOGO_WIDTH, LOGO_HEIGHT, SSD1306_WHITE);
+    display.drawBitmap((SCREEN_WIDTH - LOGO_WIDTH) / 2,
+                       (SCREEN_HEIGHT - LOGO_HEIGHT) / 2,
+                       LOGO,
+                       LOGO_WIDTH,
+                       LOGO_HEIGHT,
+                       SSD1306_WHITE);
     display.display();
 }
 
@@ -372,9 +371,11 @@ bool initializeDisplay() {
     delay(100);
     Wire.begin();
     delay(50);
-    display = Adafruit_SSD1306(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+    display = Adafruit_SSD1306(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, NC);
     delay(50);
     displayInitialized = display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+    display.setTextSize(1);
+    display.setTextColor(SSD1306_WHITE);
     return displayInitialized;
 }
 
@@ -384,10 +385,15 @@ void setup() {
     configurePins();
 
     if (initializeDisplay()) {
-        showWelcomeMessage();
+        showSplash();
     }
+    loopStartTime = millis();
 }
 
 void loop() {
+    if (!displayUpdatedAtLeastOnce && millis() - loopStartTime >= 2000) {
+        updateDisplay();
+        displayUpdatedAtLeastOnce = true;
+    }
     readPins();
 }
