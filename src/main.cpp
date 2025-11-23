@@ -10,6 +10,8 @@ constexpr int OLED_RESET = -1;
 constexpr int DEBOUNCE_SAMPLES = 400;
 constexpr unsigned long DOUBLE_TAP_WINDOW_MILLIS = 300;
 constexpr unsigned long LONG_PRESS_DURATION_MILLIS = 2000;
+constexpr unsigned long DISPLAY_DIM_TIMEOUT_MILLIS = 60000;
+constexpr unsigned long DISPLAY_OFF_TIMEOUT_MILLIS = 120000;
 constexpr int16_t GAMEPAD_MAX = 32767;
 constexpr uint16_t DOWN_MASK = 0b0000000000000010;
 constexpr uint16_t FIRE_MASK = 0b0000000000000100;
@@ -54,6 +56,9 @@ unsigned long directionActivationCount = 0;
 unsigned long fireButtonActivationCount = 0;
 bool switch3WasPressed = false;
 unsigned long switch3PressStartTime = 0;
+unsigned long lastInputActivityTime = 0;
+bool displayDimmed = false;
+bool displayOff = false;
 
 Point rotate90Degrees(const int16_t x, const int16_t y, const int16_t times) {
     int16_t resultX = x;
@@ -167,8 +172,37 @@ void displayStatistics() {
     display.println(directionActivationCount);
 }
 
-void updateDisplay() {
+void updateDisplayPowerState() {
     if (!displayInitialized) {
+        return;
+    }
+
+    const unsigned long timeSinceLastActivity = millis() - lastInputActivityTime;
+
+    if (timeSinceLastActivity >= DISPLAY_OFF_TIMEOUT_MILLIS) {
+        if (!displayOff) {
+            display.clearDisplay();
+            display.display();
+            displayOff = true;
+            displayDimmed = false;
+        }
+    } else if (timeSinceLastActivity >= DISPLAY_DIM_TIMEOUT_MILLIS) {
+        if (!displayDimmed) {
+            display.dim(true);
+            displayDimmed = true;
+            displayOff = false;
+        }
+    } else {
+        if (displayDimmed || displayOff) {
+            display.dim(false);
+            displayDimmed = false;
+            displayOff = false;
+        }
+    }
+}
+
+void updateDisplay() {
+    if (!displayInitialized || displayOff) {
         return;
     }
 
@@ -395,6 +429,7 @@ void updateDirectionStatistics() {
 
 void processInput(const uint16_t hardwareInput) {
     currentInput = hardwareInput;
+    lastInputActivityTime = millis();
 
     handleModeSwitch();
     handleSwitch3();
@@ -408,6 +443,7 @@ void processInput(const uint16_t hardwareInput) {
     lastInput = currentInput;
     sendOutput();
 
+    updateDisplayPowerState();
     if (displayInitialized) {
         updateDisplay();
     }
@@ -418,7 +454,8 @@ void handleUnchangedInput(const uint16_t hardwareInput) {
         currentInput = hardwareInput;
         handleSwitch3();
     }
-    if (fireButtonWasPressed && displayInitialized) {
+    updateDisplayPowerState();
+    if (fireButtonWasPressed && displayInitialized && !displayOff) {
         updateDisplay();
     }
 }
@@ -483,6 +520,7 @@ void setup() {
         showSplash();
     }
     loopStartTime = millis();
+    lastInputActivityTime = millis();
 }
 
 void loop() {
