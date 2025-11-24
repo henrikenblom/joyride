@@ -3,27 +3,30 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <FlashStorage.h>
+#include "clsPCA9555.h"
+#include "Wire.h"
 #include "logo.h"
 
 constexpr int SCREEN_WIDTH = 128;
 constexpr int SCREEN_HEIGHT = 32;
 constexpr int OLED_RESET = -1;
-constexpr int DEBOUNCE_SAMPLES = 400;
 constexpr unsigned long DOUBLE_TAP_WINDOW_MILLIS = 300;
 constexpr unsigned long LONG_PRESS_DURATION_MILLIS = 2000;
 constexpr unsigned long DISPLAY_DIM_TIMEOUT_MILLIS = 60000;
 constexpr unsigned long DISPLAY_OFF_TIMEOUT_MILLIS = 120000;
 constexpr int16_t GAMEPAD_MAX = 32767;
-constexpr uint16_t DOWN_MASK = 0b0000000000000010;
-constexpr uint16_t FIRE_MASK = 0b0000000000000100;
-constexpr uint16_t SWITCH3_MASK = 0b0000000000001000;
-constexpr uint16_t MODE_SWITCH_MASK = 0b0000000000010000;
-constexpr uint16_t LEFT_MASK = 0b0000000000100000;
+constexpr uint16_t DOWN_MASK = 0b0000000000000100;
+constexpr uint16_t FIRE_MASK = 0b0000000000000010;
+constexpr uint16_t SWITCH3_MASK = 0b0000001000000000;
+constexpr uint16_t MODE_SWITCH_MASK = 0b0000100000000000;
+constexpr uint16_t LEFT_MASK = 0b0000000000010000;
 constexpr uint16_t RIGHT_MASK = 0b0000000001000000;
-constexpr uint16_t UP_MASK = 0b0000000010000000;
+constexpr uint16_t UP_MASK = 0b0000000000000001;
 constexpr uint16_t SPECIAL1_MASK = 0b0000001000000000;
 constexpr uint16_t SPECIAL2_MASK = 0b0000010000000000;
 constexpr uint16_t DIRECTION_MASK = UP_MASK | DOWN_MASK | LEFT_MASK | RIGHT_MASK;
+constexpr int GND_PIN = 5;
+constexpr int MAX_PIN = 11;
 
 enum Mode {
     KEYBOARD = 0,
@@ -45,12 +48,13 @@ struct Point {
 
 Adafruit_SSD1306 display;
 bool displayInitialized = false;
+PCA9555 ioport(0x20);
+bool pca9555Initialized = false;
 unsigned long loopStartTime;
 bool displayUpdatedAtLeastOnce = false;
 uint16_t currentInput = 0;
 uint16_t lastInput = 0;
 uint16_t lastHardwareInput = 0;
-uint16_t pinSampleCount[9] = {};
 Mode currentMode = KEYBOARD;
 bool modeSwitchWasPressed = false;
 unsigned long lastUpPressTime = 0;
@@ -279,7 +283,7 @@ void handleDownDoubleTap() {
 }
 
 void saveMode() {
-    Settings settings;
+    Settings settings{};
     settings.valid = true;
     settings.mode = currentMode;
     settingsStorage.write(settings);
@@ -395,41 +399,21 @@ void sendOutput() {
     }
 }
 
-void samplePins() {
-    for (int sample = 0; sample < DEBOUNCE_SAMPLES; ++sample) {
-        for (uint8_t pin = 1; pin <= 8; pin++) {
-            if (digitalRead(pin) == LOW) {
-                pinSampleCount[pin]++;
-            }
-        }
-        if (!(PORT->Group[PORTA].IN.reg & PORT_PA03)) {
-            pinSampleCount[3]++;
-        }
+uint16_t readHardwareInput() {
+    if (!pca9555Initialized) {
+        return 0;
     }
-}
 
-bool isPinActive(const uint8_t pin) {
-    return pinSampleCount[pin] > DEBOUNCE_SAMPLES / 2;
-}
-
-uint16_t buildInputState() {
     uint16_t inputState = 0;
-    for (uint8_t pin = 1; pin <= 8; pin++) {
-        if (pin == 3) {
-            if (isPinActive(3)) {
-                inputState |= 1 << 3;
-            }
-        } else if (isPinActive(pin)) {
+    for (uint8_t pin = 0; pin <= MAX_PIN; ++pin) {
+        if (pin == GND_PIN) {
+            continue;
+        }
+        if (ioport.digitalRead(pin) == LOW) {
             inputState |= 1 << pin;
         }
     }
     return inputState;
-}
-
-uint16_t readHardwareInput() {
-    memset(pinSampleCount, 0, sizeof(pinSampleCount));
-    samplePins();
-    return buildInputState();
 }
 
 void updateFireButtonStatistics() {
@@ -494,20 +478,6 @@ void readPins() {
     }
 }
 
-void configurePin3() {
-    PORT->Group[PORTA].DIRCLR.reg = PORT_PA03;
-    PORT->Group[PORTA].PINCFG[3].bit.INEN = 1;
-    PORT->Group[PORTA].PINCFG[3].bit.PULLEN = 1;
-    PORT->Group[PORTA].OUTSET.reg = PORT_PA03;
-}
-
-void configurePins() {
-    configurePin3();
-    for (int pin = PIN_PA00; pin <= PIN_PA07; ++pin) {
-        pinMode(pin, INPUT_PULLUP);
-    }
-}
-
 void showSplash() {
     display.clearDisplay();
     display.drawBitmap((SCREEN_WIDTH - LOGO_WIDTH) / 2,
@@ -519,13 +489,32 @@ void showSplash() {
     display.display();
 }
 
+void initializePCA9555() {
+    if (pca9555Initialized) {
+        return;
+    }
+
+    delay(50);
+    ioport.begin();
+    ioport.setClock(400000);
+    for (uint8_t pin = 1; pin <= MAX_PIN; ++pin) {
+        if (pin == GND_PIN) {
+            ioport.pinMode(pin, OUTPUT);
+            ioport.digitalWrite(pin, LOW);
+        } else {
+            ioport.pinMode(pin, INPUT);
+            ioport.digitalWrite(pin, HIGH);
+        }
+    }
+    pca9555Initialized = true;
+}
+
 bool initializeDisplay() {
     if (displayInitialized) {
         return true;
     }
 
     delay(100);
-    Wire.begin();
     delay(50);
     display = Adafruit_SSD1306(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
     delay(50);
@@ -538,13 +527,14 @@ bool initializeDisplay() {
 void setup() {
     Keyboard.begin();
     Gamepad.begin();
-    configurePins();
+    Wire.begin();
 
     currentMode = loadMode();
 
     if (initializeDisplay()) {
         showSplash();
     }
+    initializePCA9555();
     loopStartTime = millis();
     lastInputActivityTime = millis();
 }
