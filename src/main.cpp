@@ -31,7 +31,8 @@ constexpr int MAX_PIN = 11;
 enum Mode {
     KEYBOARD = 0,
     GAMEPAD = 1,
-    MODE_COUNT = 2
+    BOOT_KEYBOARD = 2,
+    MODE_COUNT = 3
 };
 
 struct Settings {
@@ -162,7 +163,12 @@ void drawFireButton(const int16_t centerX,
 }
 
 const char *getModeText() {
-    return currentMode == KEYBOARD ? "Keyboard" : "Gamepad";
+    switch (currentMode) {
+        case KEYBOARD: return "Keyboard";
+        case GAMEPAD: return "Gamepad";
+        case BOOT_KEYBOARD: return "Boot KB";
+        default: return "Unknown";
+    }
 }
 
 unsigned long getTotalFireButtonTime() {
@@ -298,7 +304,7 @@ Mode loadMode() {
 }
 
 void toggleMode() {
-    currentMode = currentMode == KEYBOARD ? GAMEPAD : KEYBOARD;
+    currentMode = static_cast<Mode>((currentMode + 1) % MODE_COUNT);
     saveMode();
 }
 
@@ -339,10 +345,18 @@ void handleSwitch3() {
 }
 
 void setKeyState(const uint16_t mask, const KeyboardKeycode key) {
-    if (lastInput & mask) {
-        Keyboard.add(key);
+    if (currentMode == BOOT_KEYBOARD) {
+        if (lastInput & mask) {
+            BootKeyboard.add(key);
+        } else {
+            BootKeyboard.remove(key);
+        }
     } else {
-        Keyboard.remove(key);
+        if (lastInput & mask) {
+            Keyboard.add(key);
+        } else {
+            Keyboard.remove(key);
+        }
     }
 }
 
@@ -354,7 +368,12 @@ void sendKeyboardOutput() {
     setKeyState(FIRE_MASK, KEY_SPACE);
     setKeyState(SPECIAL1_MASK, KEY_E);
     setKeyState(SPECIAL2_MASK, KEY_Q);
-    Keyboard.send();
+
+    if (currentMode == BOOT_KEYBOARD) {
+        BootKeyboard.send();
+    } else {
+        Keyboard.send();
+    }
 }
 
 bool gamepadStateChanged(const int16_t xAxis, const int16_t yAxis, const uint8_t buttons,
@@ -392,10 +411,16 @@ void sendGamepadOutput() {
 }
 
 void sendOutput() {
-    if (currentMode == KEYBOARD) {
-        sendKeyboardOutput();
-    } else {
-        sendGamepadOutput();
+    switch (currentMode) {
+        case KEYBOARD:
+        case BOOT_KEYBOARD:
+            sendKeyboardOutput();
+            break;
+        case GAMEPAD:
+            sendGamepadOutput();
+            break;
+        default:
+            break;
     }
 }
 
@@ -525,11 +550,18 @@ bool initializeDisplay() {
 }
 
 void setup() {
-    Keyboard.begin();
-    Gamepad.begin();
-    Wire.begin();
-
     currentMode = loadMode();
+    if (currentMode == BOOT_KEYBOARD) {
+        BootKeyboard.begin();
+        BootKeyboard.releaseAll();
+    } else {
+        Keyboard.begin();
+        Keyboard.releaseAll();
+        Gamepad.begin();
+        Gamepad.releaseAll();
+    }
+
+    Wire.begin();
 
     if (initializeDisplay()) {
         showSplash();
