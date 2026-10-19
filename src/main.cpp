@@ -17,8 +17,12 @@ constexpr unsigned long DISPLAY_OFF_TIMEOUT_MILLIS = 120000;
 constexpr int16_t GAMEPAD_MAX = 32767;
 constexpr unsigned long MOUSE_MOVE_INTERVAL_MILLIS = 10;
 constexpr unsigned long MOUSE_ACCELERATION_STEP_MILLIS = 150;
-constexpr int8_t MOUSE_MIN_SPEED = 1;
-constexpr int8_t MOUSE_MAX_SPEED = 12;
+constexpr unsigned long MOUSE_ACCELERATION_GRACE_MILLIS = 250;
+constexpr float MOUSE_MIN_SPEED = 1.0f;
+constexpr float MOUSE_MAX_SPEED = 12.0f;
+constexpr uint8_t MOUSE_SPEED_LEVEL_MIN = 1;
+constexpr uint8_t MOUSE_SPEED_LEVEL_MAX = 9;
+constexpr uint8_t MOUSE_SPEED_LEVEL_DEFAULT = 5;
 constexpr uint16_t DOWN_MASK = 0b0000000000000100;
 constexpr uint16_t FIRE_MASK = 0b0000000000000010;
 constexpr uint16_t SWITCH3_MASK = 0b0000001000000000;
@@ -26,8 +30,10 @@ constexpr uint16_t MODE_SWITCH_MASK = 0b0000100000000000;
 constexpr uint16_t LEFT_MASK = 0b0000000000010000;
 constexpr uint16_t RIGHT_MASK = 0b0000000001000000;
 constexpr uint16_t UP_MASK = 0b0000000000000001;
-constexpr uint16_t SPECIAL1_MASK = 0b0000001000000000;
-constexpr uint16_t SPECIAL2_MASK = 0b0000010000000000;
+constexpr uint16_t SPEED_DOWN_MASK = 0b0000010000000000;
+constexpr uint16_t SPEED_UP_MASK = 0b0000001000000000;
+constexpr uint16_t SPECIAL1_MASK = 0b0001000000000000;
+constexpr uint16_t SPECIAL2_MASK = 0b0010000000000000;
 constexpr uint16_t DIRECTION_MASK = UP_MASK | DOWN_MASK | LEFT_MASK | RIGHT_MASK;
 constexpr int GND_PIN = 5;
 constexpr int MAX_PIN = 11;
@@ -43,6 +49,7 @@ enum Mode {
 struct Settings {
     bool valid;
     Mode mode;
+    uint8_t mouseSpeedLevel;
 };
 
 FlashStorage(settingsStorage, Settings);
@@ -79,6 +86,10 @@ bool displayDimmed = false;
 bool displayOff = false;
 unsigned long mouseMoveStartTime = 0;
 unsigned long lastMouseMoveTime = 0;
+unsigned long lastDirectionHeldTime = 0;
+uint8_t mouseSpeedLevel = MOUSE_SPEED_LEVEL_DEFAULT;
+float mouseRemainderX = 0.0f;
+float mouseRemainderY = 0.0f;
 
 Point rotate90Degrees(const int16_t x, const int16_t y, const int16_t times) {
     int16_t resultX = x;
@@ -241,7 +252,12 @@ void updateDisplay() {
     display.clearDisplay();
     display.setCursor(0, 0);
     display.print("Mode: ");
-    display.println(getModeText());
+    display.print(getModeText());
+    if (currentMode == MOUSE) {
+        display.print(" x");
+        display.print(mouseSpeedLevel);
+    }
+    display.println();
 
     drawUpArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & UP_MASK);
     drawDownArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & DOWN_MASK);
@@ -296,24 +312,57 @@ void handleDownDoubleTap() {
     lastDownState = currentDownState;
 }
 
-void saveMode() {
+void saveSettings() {
     Settings settings{};
     settings.valid = true;
     settings.mode = currentMode;
+    settings.mouseSpeedLevel = mouseSpeedLevel;
     settingsStorage.write(settings);
 }
 
-Mode loadMode() {
-    Settings settings = settingsStorage.read();
-    if (settings.valid) {
-        return settings.mode;
+bool isValidMouseSpeedLevel(const uint8_t level) {
+    return level >= MOUSE_SPEED_LEVEL_MIN && level <= MOUSE_SPEED_LEVEL_MAX;
+}
+
+void loadSettings() {
+    const Settings settings = settingsStorage.read();
+    if (!settings.valid) {
+        return;
     }
-    return KEYBOARD;
+    currentMode = settings.mode;
+    if (isValidMouseSpeedLevel(settings.mouseSpeedLevel)) {
+        mouseSpeedLevel = settings.mouseSpeedLevel;
+    }
 }
 
 void toggleMode() {
     currentMode = static_cast<Mode>((currentMode + 1) % MODE_COUNT);
-    saveMode();
+    saveSettings();
+}
+
+void changeMouseSpeedLevel(const int8_t step) {
+    const int newLevel = constrain(mouseSpeedLevel + step, MOUSE_SPEED_LEVEL_MIN, MOUSE_SPEED_LEVEL_MAX);
+    if (newLevel == mouseSpeedLevel) {
+        return;
+    }
+    mouseSpeedLevel = static_cast<uint8_t>(newLevel);
+    saveSettings();
+}
+
+bool wasJustPressed(const uint16_t mask) {
+    return (currentInput & mask) && !(lastInput & mask);
+}
+
+void handleMouseSpeedButtons() {
+    if (currentMode != MOUSE) {
+        return;
+    }
+    if (wasJustPressed(SPEED_UP_MASK)) {
+        changeMouseSpeedLevel(1);
+    }
+    if (wasJustPressed(SPEED_DOWN_MASK)) {
+        changeMouseSpeedLevel(-1);
+    }
 }
 
 void resetStats() {
@@ -418,17 +467,28 @@ void sendGamepadOutput() {
     }
 }
 
-int8_t currentMouseSpeed() {
-    const unsigned long heldMillis = millis() - mouseMoveStartTime;
-    const unsigned long speed = MOUSE_MIN_SPEED + heldMillis / MOUSE_ACCELERATION_STEP_MILLIS;
-    return static_cast<int8_t>(min(speed, static_cast<unsigned long>(MOUSE_MAX_SPEED)));
+float mouseSpeedMultiplier() {
+    return static_cast<float>(mouseSpeedLevel) / MOUSE_SPEED_LEVEL_DEFAULT;
 }
 
-int8_t mouseAxisDelta(const uint16_t negativeMask, const uint16_t positiveMask, const int8_t speed) {
-    int8_t delta = 0;
-    if (lastInput & negativeMask) delta = static_cast<int8_t>(-speed);
-    if (lastInput & positiveMask) delta = speed;
-    return delta;
+float currentMouseSpeed() {
+    const unsigned long heldMillis = millis() - mouseMoveStartTime;
+    const float acceleratedSpeed = MOUSE_MIN_SPEED + static_cast<float>(heldMillis / MOUSE_ACCELERATION_STEP_MILLIS);
+    return min(acceleratedSpeed, MOUSE_MAX_SPEED) * mouseSpeedMultiplier();
+}
+
+float mouseAxisDirection(const uint16_t negativeMask, const uint16_t positiveMask) {
+    float direction = 0.0f;
+    if (lastInput & negativeMask) direction = -1.0f;
+    if (lastInput & positiveMask) direction = 1.0f;
+    return direction;
+}
+
+int8_t takeWholePixels(float &remainder, const float delta) {
+    remainder += delta;
+    const float wholePixels = constrain(truncf(remainder), -127.0f, 127.0f);
+    remainder -= wholePixels;
+    return static_cast<int8_t>(wholePixels);
 }
 
 void moveMouse() {
@@ -438,8 +498,12 @@ void moveMouse() {
     if (millis() - lastMouseMoveTime < MOUSE_MOVE_INTERVAL_MILLIS) {
         return;
     }
-    const int8_t speed = currentMouseSpeed();
-    BootMouse.move(mouseAxisDelta(LEFT_MASK, RIGHT_MASK, speed), mouseAxisDelta(UP_MASK, DOWN_MASK, speed));
+    const float speed = currentMouseSpeed();
+    const int8_t deltaX = takeWholePixels(mouseRemainderX, mouseAxisDirection(LEFT_MASK, RIGHT_MASK) * speed);
+    const int8_t deltaY = takeWholePixels(mouseRemainderY, mouseAxisDirection(UP_MASK, DOWN_MASK) * speed);
+    if (deltaX != 0 || deltaY != 0) {
+        BootMouse.move(deltaX, deltaY);
+    }
     lastMouseMoveTime = millis();
 }
 
@@ -512,11 +576,25 @@ void updateDirectionStatistics() {
     }
 }
 
-void resetMouseAccelerationOnNewDirection() {
-    const uint16_t newlyPressedDirections = currentInput & ~lastInput & DIRECTION_MASK;
-    if (newlyPressedDirections) {
-        mouseMoveStartTime = millis();
-        lastMouseMoveTime = 0;
+bool isMouseAccelerationGraceExpired() {
+    return millis() - lastDirectionHeldTime > MOUSE_ACCELERATION_GRACE_MILLIS;
+}
+
+void resetMouseAcceleration() {
+    mouseMoveStartTime = millis();
+    lastMouseMoveTime = 0;
+    mouseRemainderX = 0.0f;
+    mouseRemainderY = 0.0f;
+}
+
+void updateMouseAcceleration() {
+    const bool directionHeldNow = currentInput & DIRECTION_MASK;
+    const bool directionHeldBefore = lastInput & DIRECTION_MASK;
+    if (directionHeldNow && !directionHeldBefore && isMouseAccelerationGraceExpired()) {
+        resetMouseAcceleration();
+    }
+    if (directionHeldNow || directionHeldBefore) {
+        lastDirectionHeldTime = millis();
     }
 }
 
@@ -525,13 +603,14 @@ void processInput(const uint16_t hardwareInput) {
     lastInputActivityTime = millis();
 
     handleModeSwitch();
+    handleMouseSpeedButtons();
     handleSwitch3();
     handleUpDoubleTap();
     handleDownDoubleTap();
 
     updateFireButtonStatistics();
     updateDirectionStatistics();
-    resetMouseAccelerationOnNewDirection();
+    updateMouseAcceleration();
 
     lastHardwareInput = hardwareInput;
     lastInput = currentInput;
@@ -549,6 +628,9 @@ void handleUnchangedInput(const uint16_t hardwareInput) {
         handleSwitch3();
     }
     if (currentMode == MOUSE) {
+        if (lastInput & DIRECTION_MASK) {
+            lastDirectionHeldTime = millis();
+        }
         moveMouse();
     }
     updateDisplayPowerState();
@@ -614,7 +696,7 @@ bool initializeDisplay() {
 }
 
 void setup() {
-    currentMode = loadMode();
+    loadSettings();
     if (currentMode == BOOT_KEYBOARD) {
         BootKeyboard.begin();
         BootKeyboard.releaseAll();
