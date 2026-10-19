@@ -15,6 +15,10 @@ constexpr unsigned long LONG_PRESS_DURATION_MILLIS = 2000;
 constexpr unsigned long DISPLAY_DIM_TIMEOUT_MILLIS = 60000;
 constexpr unsigned long DISPLAY_OFF_TIMEOUT_MILLIS = 120000;
 constexpr int16_t GAMEPAD_MAX = 32767;
+constexpr unsigned long MOUSE_MOVE_INTERVAL_MILLIS = 10;
+constexpr unsigned long MOUSE_ACCELERATION_STEP_MILLIS = 150;
+constexpr int8_t MOUSE_MIN_SPEED = 1;
+constexpr int8_t MOUSE_MAX_SPEED = 12;
 constexpr uint16_t DOWN_MASK = 0b0000000000000100;
 constexpr uint16_t FIRE_MASK = 0b0000000000000010;
 constexpr uint16_t SWITCH3_MASK = 0b0000001000000000;
@@ -32,7 +36,8 @@ enum Mode {
     KEYBOARD = 0,
     GAMEPAD = 1,
     BOOT_KEYBOARD = 2,
-    MODE_COUNT = 3
+    MOUSE = 3,
+    MODE_COUNT = 4
 };
 
 struct Settings {
@@ -72,6 +77,8 @@ unsigned long switch3PressStartTime = 0;
 unsigned long lastInputActivityTime = 0;
 bool displayDimmed = false;
 bool displayOff = false;
+unsigned long mouseMoveStartTime = 0;
+unsigned long lastMouseMoveTime = 0;
 
 Point rotate90Degrees(const int16_t x, const int16_t y, const int16_t times) {
     int16_t resultX = x;
@@ -167,6 +174,7 @@ const char *getModeText() {
         case KEYBOARD: return "Keyboard";
         case GAMEPAD: return "Gamepad";
         case BOOT_KEYBOARD: return "Boot KB";
+        case MOUSE: return "Mouse";
         default: return "Unknown";
     }
 }
@@ -410,6 +418,47 @@ void sendGamepadOutput() {
     }
 }
 
+int8_t currentMouseSpeed() {
+    const unsigned long heldMillis = millis() - mouseMoveStartTime;
+    const unsigned long speed = MOUSE_MIN_SPEED + heldMillis / MOUSE_ACCELERATION_STEP_MILLIS;
+    return static_cast<int8_t>(min(speed, static_cast<unsigned long>(MOUSE_MAX_SPEED)));
+}
+
+int8_t mouseAxisDelta(const uint16_t negativeMask, const uint16_t positiveMask, const int8_t speed) {
+    int8_t delta = 0;
+    if (lastInput & negativeMask) delta = static_cast<int8_t>(-speed);
+    if (lastInput & positiveMask) delta = speed;
+    return delta;
+}
+
+void moveMouse() {
+    if (!(lastInput & DIRECTION_MASK)) {
+        return;
+    }
+    if (millis() - lastMouseMoveTime < MOUSE_MOVE_INTERVAL_MILLIS) {
+        return;
+    }
+    const int8_t speed = currentMouseSpeed();
+    BootMouse.move(mouseAxisDelta(LEFT_MASK, RIGHT_MASK, speed), mouseAxisDelta(UP_MASK, DOWN_MASK, speed));
+    lastMouseMoveTime = millis();
+}
+
+void setMouseButtonState(const uint16_t mask, const uint8_t button) {
+    const bool pressed = lastInput & mask;
+    if (pressed && !BootMouse.isPressed(button)) {
+        BootMouse.press(button);
+    } else if (!pressed && BootMouse.isPressed(button)) {
+        BootMouse.release(button);
+    }
+}
+
+void sendMouseOutput() {
+    setMouseButtonState(FIRE_MASK, MOUSE_LEFT);
+    setMouseButtonState(SPECIAL1_MASK, MOUSE_RIGHT);
+    setMouseButtonState(SPECIAL2_MASK, MOUSE_MIDDLE);
+    moveMouse();
+}
+
 void sendOutput() {
     switch (currentMode) {
         case KEYBOARD:
@@ -418,6 +467,9 @@ void sendOutput() {
             break;
         case GAMEPAD:
             sendGamepadOutput();
+            break;
+        case MOUSE:
+            sendMouseOutput();
             break;
         default:
             break;
@@ -460,6 +512,14 @@ void updateDirectionStatistics() {
     }
 }
 
+void resetMouseAccelerationOnNewDirection() {
+    const uint16_t newlyPressedDirections = currentInput & ~lastInput & DIRECTION_MASK;
+    if (newlyPressedDirections) {
+        mouseMoveStartTime = millis();
+        lastMouseMoveTime = 0;
+    }
+}
+
 void processInput(const uint16_t hardwareInput) {
     currentInput = hardwareInput;
     lastInputActivityTime = millis();
@@ -471,6 +531,7 @@ void processInput(const uint16_t hardwareInput) {
 
     updateFireButtonStatistics();
     updateDirectionStatistics();
+    resetMouseAccelerationOnNewDirection();
 
     lastHardwareInput = hardwareInput;
     lastInput = currentInput;
@@ -486,6 +547,9 @@ void handleUnchangedInput(const uint16_t hardwareInput) {
     if (switch3WasPressed) {
         currentInput = hardwareInput;
         handleSwitch3();
+    }
+    if (currentMode == MOUSE) {
+        moveMouse();
     }
     updateDisplayPowerState();
     if (fireButtonWasPressed && displayInitialized && !displayOff) {
@@ -559,6 +623,8 @@ void setup() {
         Keyboard.releaseAll();
         Gamepad.begin();
         Gamepad.releaseAll();
+        BootMouse.begin();
+        BootMouse.releaseAll();
     }
 
     Wire.begin();
