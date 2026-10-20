@@ -23,6 +23,7 @@ constexpr float MOUSE_MAX_SPEED = 12.0f;
 constexpr uint8_t MOUSE_SPEED_LEVEL_MIN = 1;
 constexpr uint8_t MOUSE_SPEED_LEVEL_MAX = 9;
 constexpr uint8_t MOUSE_SPEED_LEVEL_DEFAULT = 5;
+constexpr unsigned long SETTINGS_SAVE_DELAY_MILLIS = 3000;
 constexpr uint16_t DOWN_MASK = 0b0000000000000100;
 constexpr uint16_t FIRE_MASK = 0b0000000000000010;
 constexpr uint16_t SWITCH3_MASK = 0b0000001000000000;
@@ -90,6 +91,8 @@ unsigned long lastDirectionHeldTime = 0;
 uint8_t mouseSpeedLevel = MOUSE_SPEED_LEVEL_DEFAULT;
 float mouseRemainderX = 0.0f;
 float mouseRemainderY = 0.0f;
+bool settingsSavePending = false;
+unsigned long settingsChangedTime = 0;
 
 Point rotate90Degrees(const int16_t x, const int16_t y, const int16_t times) {
     int16_t resultX = x;
@@ -318,6 +321,18 @@ void saveSettings() {
     settings.mode = currentMode;
     settings.mouseSpeedLevel = mouseSpeedLevel;
     settingsStorage.write(settings);
+    settingsSavePending = false;
+}
+
+void scheduleSettingsSave() {
+    settingsSavePending = true;
+    settingsChangedTime = millis();
+}
+
+void savePendingSettings() {
+    if (settingsSavePending && millis() - settingsChangedTime >= SETTINGS_SAVE_DELAY_MILLIS) {
+        saveSettings();
+    }
 }
 
 bool isValidMouseSpeedLevel(const uint8_t level) {
@@ -346,7 +361,7 @@ void changeMouseSpeedLevel(const int8_t step) {
         return;
     }
     mouseSpeedLevel = static_cast<uint8_t>(newLevel);
-    saveSettings();
+    scheduleSettingsSave();
 }
 
 bool wasJustPressed(const uint16_t mask) {
@@ -725,4 +740,5 @@ void loop() {
         displayUpdatedAtLeastOnce = true;
     }
     readPins();
+    savePendingSettings();
 }
