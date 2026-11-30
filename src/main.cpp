@@ -711,6 +711,7 @@ bool initializeDisplay() {
 }
 
 void setup() {
+    SerialUSB.begin(115200);
     loadSettings();
     if (currentMode == BOOT_KEYBOARD) {
         BootKeyboard.begin();
@@ -734,7 +735,22 @@ void setup() {
     lastInputActivityTime = millis();
 }
 
+void echoSerial() {
+    static String line;
+    while (SerialUSB.available()) {
+        const char c = static_cast<char>(SerialUSB.read());
+        if (c == '\n') {
+            SerialUSB.print("echo ");
+            SerialUSB.println(line);
+            line = "";
+        } else if (c != '\r') {
+            line += c;
+        }
+    }
+}
+
 void loop() {
+    echoSerial();
     if (!displayUpdatedAtLeastOnce && millis() - loopStartTime >= 2000) {
         updateDisplay();
         displayUpdatedAtLeastOnce = true;
