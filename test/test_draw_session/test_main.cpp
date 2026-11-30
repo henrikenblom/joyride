@@ -4,6 +4,7 @@
 
 constexpr uint8_t MAX_STEP = 2;
 constexpr unsigned long IDLE_TIMEOUT = 2000;
+constexpr uint8_t SETTLE_TICKS = 3;
 constexpr int MAX_EVENTS = 64;
 
 class FakeOutput : public DrawOutput {
@@ -42,7 +43,7 @@ unsigned long now;
 
 void setUp() {
     output = new FakeOutput();
-    session = new DrawSession(*output, MAX_STEP, IDLE_TIMEOUT);
+    session = new DrawSession(*output, MAX_STEP, IDLE_TIMEOUT, SETTLE_TICKS);
     now = 0;
 }
 
@@ -183,6 +184,22 @@ void test_long_go_keeps_pen_down_after_finishing() {
     TEST_ASSERT_TRUE(output->penIsDown());
 }
 
+void test_go_settles_at_target_before_ok() {
+    submitAndRun("BEGIN");
+    submit("GO 4 0");
+    session->tick(now);
+    session->tick(now);
+    TEST_ASSERT_EQUAL_INT(4, output->x);
+    const int responsesAtTarget = output->responseCount;
+    for (int tick = 0; tick < SETTLE_TICKS - 1; tick++) {
+        session->tick(now);
+    }
+    TEST_ASSERT_EQUAL_INT(responsesAtTarget, output->responseCount);
+    session->tick(now);
+    TEST_ASSERT_EQUAL_INT(responsesAtTarget + 1, output->responseCount);
+    TEST_ASSERT_EQUAL_STRING("ok", output->lastResponse);
+}
+
 void test_reset_releases_pen() {
     submitAndRun("PD");
     const int responsesBefore = output->responseCount;
@@ -211,6 +228,7 @@ int main() {
     RUN_TEST(test_abort_while_idle_aborts_next_command);
     RUN_TEST(test_idle_timeout_releases_pen);
     RUN_TEST(test_long_go_keeps_pen_down_after_finishing);
+    RUN_TEST(test_go_settles_at_target_before_ok);
     RUN_TEST(test_reset_releases_pen);
     RUN_TEST(test_state_is_drawing_while_busy);
     return UNITY_END();

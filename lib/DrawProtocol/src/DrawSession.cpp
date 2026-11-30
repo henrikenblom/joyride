@@ -9,8 +9,9 @@ constexpr int16_t DOT_WIGGLE = 1;
 
 }
 
-DrawSession::DrawSession(DrawOutput &output, const uint8_t maxStep, const unsigned long idlePenTimeoutMillis)
-    : output(output), maxStep(maxStep), idlePenTimeoutMillis(idlePenTimeoutMillis) {}
+DrawSession::DrawSession(DrawOutput &output, const uint8_t maxStep, const unsigned long idlePenTimeoutMillis,
+                         const uint8_t settleTicks)
+    : output(output), maxStep(maxStep), idlePenTimeoutMillis(idlePenTimeoutMillis), settleTicks(settleTicks) {}
 
 bool DrawSession::isBusy() const {
     return busy;
@@ -81,8 +82,12 @@ void DrawSession::enqueue(const ActionType type, const int16_t x, const int16_t 
     actions[actionCount++] = {type, x, y};
 }
 
+bool DrawSession::isMoving() const {
+    return !stepper.isDone() || settleTicksRemaining > 0;
+}
+
 void DrawSession::advance() {
-    while (stepper.isDone()) {
+    while (!isMoving()) {
         if (nextAction == actionCount) {
             busy = false;
             output.respond(RESPONSE_OK);
@@ -102,6 +107,7 @@ void DrawSession::startAction(const Action &action) {
             break;
         case ActionType::GOTO:
             stepper.start(positionX, positionY, action.x, action.y, maxStep);
+            settleTicksRemaining = stepper.isDone() ? 0 : settleTicks;
             positionX = action.x;
             positionY = action.y;
             break;
@@ -118,6 +124,8 @@ void DrawSession::tick(const unsigned long nowMillis) {
     int8_t deltaY = 0;
     if (stepper.nextStep(deltaX, deltaY)) {
         output.move(deltaX, deltaY);
+    } else if (settleTicksRemaining > 0) {
+        settleTicksRemaining--;
     }
     advance();
 }
@@ -150,6 +158,7 @@ void DrawSession::setPen(const bool down) {
 
 void DrawSession::clearWork() {
     stepper = LineStepper();
+    settleTicksRemaining = 0;
     actionCount = 0;
     nextAction = 0;
     busy = false;

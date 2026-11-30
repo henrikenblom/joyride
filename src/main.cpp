@@ -25,7 +25,9 @@ constexpr uint8_t MOUSE_SPEED_LEVEL_MIN = 1;
 constexpr uint8_t MOUSE_SPEED_LEVEL_MAX = 9;
 constexpr uint8_t MOUSE_SPEED_LEVEL_DEFAULT = 5;
 constexpr unsigned long SETTINGS_SAVE_DELAY_MILLIS = 3000;
-constexpr uint8_t DRAW_MAX_STEP = 2;
+constexpr uint8_t DRAW_MAX_STEP = 4;
+constexpr unsigned long DRAW_TICK_INTERVAL_MILLIS = 4;
+constexpr uint8_t DRAW_SETTLE_TICKS = 5;
 constexpr unsigned long DRAW_IDLE_PEN_TIMEOUT_MILLIS = 2000;
 constexpr size_t SERIAL_LINE_MAX = 64;
 constexpr unsigned long SERIAL_BAUD_RATE = 115200;
@@ -43,6 +45,10 @@ constexpr uint16_t SPECIAL2_MASK = 0b0010000000000000;
 constexpr uint16_t DIRECTION_MASK = UP_MASK | DOWN_MASK | LEFT_MASK | RIGHT_MASK;
 constexpr int GND_PIN = 5;
 constexpr int MAX_PIN = 11;
+constexpr uint8_t PCA9555_ADDRESS = 0x20;
+constexpr uint8_t PCA9555_INPUT_REGISTER = 0x00;
+constexpr uint8_t PCA9555_INPUT_BYTES = 2;
+constexpr uint16_t INPUT_PIN_MASK = ((1 << (MAX_PIN + 1)) - 1) & ~(1 << GND_PIN);
 
 enum Mode {
     KEYBOARD = 0,
@@ -87,7 +93,7 @@ struct Point {
 
 Adafruit_SSD1306 display;
 bool displayInitialized = false;
-PCA9555 ioport(0x20);
+PCA9555 ioport(PCA9555_ADDRESS);
 bool pca9555Initialized = false;
 unsigned long loopStartTime;
 bool displayUpdatedAtLeastOnce = false;
@@ -117,7 +123,7 @@ uint8_t mouseSpeedLevel = MOUSE_SPEED_LEVEL_DEFAULT;
 float mouseRemainderX = 0.0f;
 float mouseRemainderY = 0.0f;
 BootMouseDrawOutput drawOutput;
-DrawSession drawSession(drawOutput, DRAW_MAX_STEP, DRAW_IDLE_PEN_TIMEOUT_MILLIS);
+DrawSession drawSession(drawOutput, DRAW_MAX_STEP, DRAW_IDLE_PEN_TIMEOUT_MILLIS, DRAW_SETTLE_TICKS);
 unsigned long lastDrawTickTime = 0;
 DrawState lastShownDrawState = DrawState::IDLE;
 char serialLine[SERIAL_LINE_MAX];
@@ -611,21 +617,27 @@ void sendOutput() {
     }
 }
 
+bool readPca9555InputLevels(uint16_t &levels) {
+    Wire.beginTransmission(PCA9555_ADDRESS);
+    Wire.write(PCA9555_INPUT_REGISTER);
+    if (Wire.endTransmission(false) != 0) {
+        return false;
+    }
+    if (Wire.requestFrom(PCA9555_ADDRESS, PCA9555_INPUT_BYTES) != PCA9555_INPUT_BYTES) {
+        return false;
+    }
+    const uint8_t lowPort = Wire.read();
+    const uint8_t highPort = Wire.read();
+    levels = static_cast<uint16_t>(lowPort | (highPort << 8));
+    return true;
+}
+
 uint16_t readHardwareInput() {
-    if (!pca9555Initialized) {
+    uint16_t levels = 0;
+    if (!pca9555Initialized || !readPca9555InputLevels(levels)) {
         return 0;
     }
-
-    uint16_t inputState = 0;
-    for (uint8_t pin = 0; pin <= MAX_PIN; ++pin) {
-        if (pin == GND_PIN) {
-            continue;
-        }
-        if (ioport.digitalRead(pin) == LOW) {
-            inputState |= 1 << pin;
-        }
-    }
-    return inputState;
+    return ~levels & INPUT_PIN_MASK;
 }
 
 void updateFireButtonStatistics() {
@@ -834,7 +846,7 @@ void handleSerial() {
 }
 
 void tickDrawSession() {
-    if (currentMode != DRAW || millis() - lastDrawTickTime < MOUSE_MOVE_INTERVAL_MILLIS) {
+    if (currentMode != DRAW || millis() - lastDrawTickTime < DRAW_TICK_INTERVAL_MILLIS) {
         return;
     }
     lastDrawTickTime = millis();

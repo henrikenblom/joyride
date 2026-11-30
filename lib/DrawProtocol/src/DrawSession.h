@@ -16,7 +16,7 @@ enum class DrawState { IDLE, DRAWING, ABORTED };
 
 class DrawSession {
 public:
-    DrawSession(DrawOutput &output, uint8_t maxStep, unsigned long idlePenTimeoutMillis);
+    DrawSession(DrawOutput &output, uint8_t maxStep, unsigned long idlePenTimeoutMillis, uint8_t settleTicks);
     bool isBusy() const;
     void submitLine(const char *line, unsigned long nowMillis);
     void tick(unsigned long nowMillis);
@@ -38,6 +38,7 @@ private:
     void execute(const DrawCommand &command);
     void enqueue(ActionType type, int16_t x = 0, int16_t y = 0);
     void advance();
+    bool isMoving() const;
     void startAction(const Action &action);
     void setPen(bool down);
     void clearWork();
@@ -46,6 +47,8 @@ private:
     DrawOutput &output;
     const uint8_t maxStep;
     const unsigned long idlePenTimeoutMillis;
+    const uint8_t settleTicks;
+    uint8_t settleTicksRemaining = 0;
     LineStepper stepper;
     Action actions[MAX_ACTIONS] = {};
     uint8_t actionCount = 0;
