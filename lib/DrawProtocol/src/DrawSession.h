@@ -42,6 +42,7 @@ private:
     bool isMoving() const;
     void startAction(const Action &action);
     void setPen(bool down);
+    void changePen(bool down);
     void clearWork();
     void releaseIdlePen(unsigned long nowMillis);
     void setArmed(bool isArmed);

@@ -146,10 +146,10 @@ void DrawSession::advance() {
 void DrawSession::startAction(const Action &action) {
     switch (action.type) {
         case ActionType::PEN_UP:
-            setPen(false);
+            changePen(false);
             break;
         case ActionType::PEN_DOWN:
-            setPen(true);
+            changePen(true);
             break;
         case ActionType::GOTO:
             stepper.start(positionX, positionY, action.x, action.y, maxStep);
@@ -197,6 +197,14 @@ void DrawSession::reset() {
     setPen(false);
     setArmed(false);
     aborted = false;
+}
+
+void DrawSession::changePen(const bool down) {
+    const bool changed = penDown != down;
+    setPen(down);
+    if (changed) {
+        settleTicksRemaining = settleTicks;
+    }
 }
 
 void DrawSession::setPen(const bool down) {

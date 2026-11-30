@@ -214,6 +214,30 @@ void test_go_settles_at_target_before_ok() {
     TEST_ASSERT_EQUAL_STRING("ok", output->lastResponse);
 }
 
+void assertPenChangeSettles(const char *line, const bool expectedPen) {
+    const int responsesBefore = output->responseCount;
+    submit(line);
+    TEST_ASSERT_EQUAL(expectedPen, output->penEvents[output->penEventCount - 1]);
+    for (int tick = 0; tick < SETTLE_TICKS - 1; tick++) {
+        session->tick(now);
+    }
+    TEST_ASSERT_EQUAL_INT(responsesBefore, output->responseCount);
+    session->tick(now);
+    TEST_ASSERT_EQUAL_INT(responsesBefore + 1, output->responseCount);
+    TEST_ASSERT_EQUAL_STRING("ok", output->lastResponse);
+}
+
+void test_pen_down_settles_before_ok() {
+    submitAndRun(BEGIN_LINE);
+    assertPenChangeSettles("PD", true);
+}
+
+void test_pen_up_settles_before_ok() {
+    submitAndRun(BEGIN_LINE);
+    submitAndRun("PD");
+    assertPenChangeSettles("PU", false);
+}
+
 void test_reset_releases_pen() {
     submitAndRun("PD");
     const int responsesBefore = output->responseCount;
@@ -305,5 +329,7 @@ int main() {
     RUN_TEST(test_arm_clears_previous_abort);
     RUN_TEST(test_reset_disarms);
     RUN_TEST(test_state_is_drawing_while_busy);
+    RUN_TEST(test_pen_down_settles_before_ok);
+    RUN_TEST(test_pen_up_settles_before_ok);
     return UNITY_END();
 }
