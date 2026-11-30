@@ -1,4 +1,48 @@
-# joyride
+# OneFlower Joyride
+
+<p align="center">
+  <img src="hardware/images/joyride-case.png" alt="The Joyride in its case" width="45%">
+  <img src="hardware/images/joyride-pcb.png" alt="The Joyride circuit board" width="45%">
+</p>
+
+The OneFlower Joyride is a small hardware adapter that brings classic DE-9 joysticks to modern computers. Plug a joystick into the Joyride and it shows up over USB as a keyboard, gamepad or mouse. It can also take over the mouse and draw pictures by itself, for example in a game of skribbl.io.
+
+The project has three parts:
+
+- **Hardware**: a custom circuit board and case, designed in Fusion 360.
+- **Firmware**: PlatformIO/Arduino code for the board, in `src/` and `lib/`.
+- **Prompting tool**: a Python tool for Draw mode, in `tools/joyride_draw/`.
+
+## Hardware
+
+The design files are in [`hardware/Joyride.f3z`](hardware/Joyride.f3z), a Fusion 360 archive with the circuit board and the case.
+
+| Part | Role |
+|------|------|
+| SAMD21E microcontroller (U2) | Runs the firmware and talks USB to the computer. The firmware builds for the SparkFun Qwiic Micro (SAMD21E) board definition. |
+| PCA9555 I/O expander (U3) | Reads the joystick port and the buttons. I²C address `0x20`. |
+| DE-9 joystick port | Connects the joystick: four directions and fire. |
+| 128 × 32 SSD1306 OLED (J2) | Shows the mode, joystick input, stats and drawing state. I²C address `0x3C`. |
+| Three buttons | Left: mode switch. Middle: speed down (and abort in Draw mode). Right: speed up (and ▶ start in Draw mode). |
+| RST button | Resets the microcontroller. |
+| PWR and STAT LEDs | Power and status. |
+| 10-pin debug header | For programming the board with a J-Link. |
+
+## Firmware
+
+Build and upload with [PlatformIO](https://platformio.org/) and a J-Link connected to the debug header:
+
+```
+pio run -e sparkfun_qwiic_micro_samd21e -t upload
+```
+
+The build turns `resources/logo.bmp` into `src/logo.h`, the boot logo on the display. Uploading erases the saved settings, so the Joyride starts in Keyboard mode afterwards.
+
+The drawing logic in `lib/DrawProtocol` is plain C++ with host tests:
+
+```
+pio test -e native
+```
 
 ## Modes
 
