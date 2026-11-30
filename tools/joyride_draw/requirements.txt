@@ -1,0 +1,6 @@
+pyserial
+pytest
+google-genai
+pillow
+numpy
+scikit-image

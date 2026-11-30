@@ -1,0 +1,21 @@
+from tools.joyride_draw.cursor import ScreenPosition
+from tools.joyride_draw.drawing import (
+    begin_command,
+    stroke_commands,
+)
+
+
+def test_stroke_commands_scale_grid_to_shorter_side():
+    assert stroke_commands([(-100, 0), (100, 50)], 400, 200) == ["PU", "GO -100 0", "PD", "GO 100 50", "PU"]
+
+
+def test_single_point_stroke_is_a_dot():
+    assert stroke_commands([(10, -20)], 200, 200) == ["DOT 10 -20"]
+
+
+def test_stroke_commands_round_to_int():
+    assert stroke_commands([(0.4, -0.6), (10.6, 2.4)], 200, 200)[1:4] == ["GO 0 -1", "PD", "GO 11 2"]
+
+
+def test_begin_command():
+    assert begin_command(ScreenPosition(x=1720, y=720, width=3440, height=1440)) == "BEGIN 1720 720 3440 1440"

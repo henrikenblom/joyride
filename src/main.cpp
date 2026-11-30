@@ -6,6 +6,7 @@
 #include "clsPCA9555.h"
 #include "Wire.h"
 #include "logo.h"
+#include "DrawSession.h"
 
 constexpr int SCREEN_WIDTH = 128;
 constexpr int SCREEN_HEIGHT = 32;
@@ -24,6 +25,14 @@ constexpr uint8_t MOUSE_SPEED_LEVEL_MIN = 1;
 constexpr uint8_t MOUSE_SPEED_LEVEL_MAX = 9;
 constexpr uint8_t MOUSE_SPEED_LEVEL_DEFAULT = 5;
 constexpr unsigned long SETTINGS_SAVE_DELAY_MILLIS = 3000;
+constexpr uint8_t DRAW_MAX_STEP = 4;
+constexpr unsigned long DRAW_TICK_INTERVAL_MILLIS = 4;
+constexpr uint8_t DRAW_SETTLE_TICKS = 5;
+constexpr unsigned long DRAW_IDLE_PEN_TIMEOUT_MILLIS = 2000;
+constexpr size_t SERIAL_LINE_MAX = 64;
+constexpr unsigned long SERIAL_BAUD_RATE = 115200;
+constexpr const char *DEVICE_ID = "joyride";
+constexpr unsigned long USB_REENUMERATION_DELAY_MILLIS = 500;
 constexpr uint16_t DOWN_MASK = 0b0000000000000100;
 constexpr uint16_t FIRE_MASK = 0b0000000000000010;
 constexpr uint16_t SWITCH3_MASK = 0b0000001000000000;
@@ -38,13 +47,18 @@ constexpr uint16_t SPECIAL2_MASK = 0b0010000000000000;
 constexpr uint16_t DIRECTION_MASK = UP_MASK | DOWN_MASK | LEFT_MASK | RIGHT_MASK;
 constexpr int GND_PIN = 5;
 constexpr int MAX_PIN = 11;
+constexpr uint8_t PCA9555_ADDRESS = 0x20;
+constexpr uint8_t PCA9555_INPUT_REGISTER = 0x00;
+constexpr uint8_t PCA9555_INPUT_BYTES = 2;
+constexpr uint16_t INPUT_PIN_MASK = ((1 << (MAX_PIN + 1)) - 1) & ~(1 << GND_PIN);
 
 enum Mode {
     KEYBOARD = 0,
     GAMEPAD = 1,
     BOOT_KEYBOARD = 2,
     MOUSE = 3,
-    MODE_COUNT = 4
+    DRAW = 4,
+    MODE_COUNT = 5
 };
 
 struct Settings {
@@ -55,6 +69,25 @@ struct Settings {
 
 FlashStorage(settingsStorage, Settings);
 
+class AbsoluteMouseDrawOutput : public DrawOutput {
+public:
+    void moveTo(const int16_t absoluteX, const int16_t absoluteY) override {
+        AbsoluteMouse.moveTo(absoluteX, absoluteY);
+    }
+
+    void setPen(const bool down) override {
+        if (down) {
+            AbsoluteMouse.press(MOUSE_LEFT);
+        } else {
+            AbsoluteMouse.release(MOUSE_LEFT);
+        }
+    }
+
+    void respond(const char *response) override {
+        SerialUSB.println(response);
+    }
+};
+
 struct Point {
     int16_t x;
     int16_t y;
@@ -62,7 +95,7 @@ struct Point {
 
 Adafruit_SSD1306 display;
 bool displayInitialized = false;
-PCA9555 ioport(0x20);
+PCA9555 ioport(PCA9555_ADDRESS);
 bool pca9555Initialized = false;
 unsigned long loopStartTime;
 bool displayUpdatedAtLeastOnce = false;
@@ -91,6 +124,13 @@ unsigned long lastDirectionHeldTime = 0;
 uint8_t mouseSpeedLevel = MOUSE_SPEED_LEVEL_DEFAULT;
 float mouseRemainderX = 0.0f;
 float mouseRemainderY = 0.0f;
+AbsoluteMouseDrawOutput drawOutput;
+DrawSession drawSession(drawOutput, DRAW_MAX_STEP, DRAW_IDLE_PEN_TIMEOUT_MILLIS, DRAW_SETTLE_TICKS);
+unsigned long lastDrawTickTime = 0;
+DrawState lastShownDrawState = DrawState::IDLE;
+char serialLine[SERIAL_LINE_MAX];
+size_t serialLineLength = 0;
+bool serialLineOverflowed = false;
 bool settingsSavePending = false;
 unsigned long settingsChangedTime = 0;
 
@@ -183,12 +223,23 @@ void drawFireButton(const int16_t centerX,
     }
 }
 
+const char *getDrawStateText() {
+    switch (drawSession.state()) {
+        case DrawState::READY: return "Ready";
+        case DrawState::STARTED: return "Starting";
+        case DrawState::DRAWING: return "Drawing";
+        case DrawState::ABORTED: return "Aborted";
+        default: return "Idle";
+    }
+}
+
 const char *getModeText() {
     switch (currentMode) {
         case KEYBOARD: return "Keyboard";
         case GAMEPAD: return "Gamepad";
         case BOOT_KEYBOARD: return "Boot KB";
         case MOUSE: return "Mouse";
+        case DRAW: return "Draw";
         default: return "Unknown";
     }
 }
@@ -241,19 +292,7 @@ void updateDisplayPowerState() {
     }
 }
 
-void updateDisplay() {
-    if (!displayInitialized || displayOff) {
-        return;
-    }
-
-    constexpr int16_t controlCenterX = 110;
-    constexpr int16_t controlCenterY = 16;
-    constexpr int16_t arrowSize = 6;
-    constexpr int16_t arrowSpacing = 8;
-    constexpr int16_t fireButtonRadius = 3;
-
-    display.clearDisplay();
-    display.setCursor(0, 0);
+void printModeLine() {
     display.print("Mode: ");
     display.print(getModeText());
     if (currentMode == MOUSE) {
@@ -261,15 +300,64 @@ void updateDisplay() {
         display.print(mouseSpeedLevel);
     }
     display.println();
+}
+
+void drawControlIndicator() {
+    constexpr int16_t controlCenterX = 110;
+    constexpr int16_t controlCenterY = 16;
+    constexpr int16_t arrowSize = 6;
+    constexpr int16_t arrowSpacing = 8;
+    constexpr int16_t fireButtonRadius = 3;
 
     drawUpArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & UP_MASK);
     drawDownArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & DOWN_MASK);
     drawLeftArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & LEFT_MASK);
     drawRightArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & RIGHT_MASK);
     drawFireButton(controlCenterX, controlCenterY, fireButtonRadius, lastInput & FIRE_MASK);
+}
 
-    displayStatistics();
+void drawAbortSymbol() {
+    constexpr int16_t symbolSize = 6;
+    constexpr int16_t symbolX = (SCREEN_WIDTH - symbolSize) / 2;
+    constexpr int16_t symbolY = SCREEN_HEIGHT - symbolSize;
+    display.fillRect(symbolX, symbolY, symbolSize, symbolSize, SSD1306_WHITE);
+}
 
+void drawPlaySymbol() {
+    constexpr int16_t symbolSize = 6;
+    constexpr int16_t symbolLeft = SCREEN_WIDTH - symbolSize;
+    constexpr int16_t symbolTop = SCREEN_HEIGHT - symbolSize;
+    display.fillTriangle(symbolLeft, symbolTop,
+                         symbolLeft, SCREEN_HEIGHT - 1,
+                         SCREEN_WIDTH - 1, symbolTop + symbolSize / 2,
+                         SSD1306_WHITE);
+}
+
+void displayDrawStatus() {
+    display.print("Stat: ");
+    display.println(getDrawStateText());
+    if (drawSession.state() == DrawState::DRAWING) {
+        drawAbortSymbol();
+    }
+    if (drawSession.state() == DrawState::READY) {
+        drawPlaySymbol();
+    }
+}
+
+void updateDisplay() {
+    if (!displayInitialized || displayOff) {
+        return;
+    }
+
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    printModeLine();
+    if (currentMode == DRAW) {
+        displayDrawStatus();
+    } else {
+        drawControlIndicator();
+        displayStatistics();
+    }
     display.display();
 }
 
@@ -344,13 +432,18 @@ void loadSettings() {
     if (!settings.valid) {
         return;
     }
-    currentMode = settings.mode;
+    if (settings.mode < MODE_COUNT) {
+        currentMode = settings.mode;
+    }
     if (isValidMouseSpeedLevel(settings.mouseSpeedLevel)) {
         mouseSpeedLevel = settings.mouseSpeedLevel;
     }
 }
 
 void toggleMode() {
+    if (currentMode == DRAW) {
+        drawSession.reset();
+    }
     currentMode = static_cast<Mode>((currentMode + 1) % MODE_COUNT);
     saveSettings();
 }
@@ -377,6 +470,18 @@ void handleMouseSpeedButtons() {
     }
     if (wasJustPressed(SPEED_DOWN_MASK)) {
         changeMouseSpeedLevel(-1);
+    }
+}
+
+void handleDrawButtons() {
+    if (currentMode != DRAW) {
+        return;
+    }
+    if (wasJustPressed(SPEED_DOWN_MASK)) {
+        drawSession.abort();
+    }
+    if (wasJustPressed(SPEED_UP_MASK)) {
+        drawSession.start();
     }
 }
 
@@ -555,21 +660,27 @@ void sendOutput() {
     }
 }
 
+bool readPca9555InputLevels(uint16_t &levels) {
+    Wire.beginTransmission(PCA9555_ADDRESS);
+    Wire.write(PCA9555_INPUT_REGISTER);
+    if (Wire.endTransmission(false) != 0) {
+        return false;
+    }
+    if (Wire.requestFrom(PCA9555_ADDRESS, PCA9555_INPUT_BYTES) != PCA9555_INPUT_BYTES) {
+        return false;
+    }
+    const uint8_t lowPort = Wire.read();
+    const uint8_t highPort = Wire.read();
+    levels = static_cast<uint16_t>(lowPort | (highPort << 8));
+    return true;
+}
+
 uint16_t readHardwareInput() {
-    if (!pca9555Initialized) {
+    uint16_t levels = 0;
+    if (!pca9555Initialized || !readPca9555InputLevels(levels)) {
         return 0;
     }
-
-    uint16_t inputState = 0;
-    for (uint8_t pin = 0; pin <= MAX_PIN; ++pin) {
-        if (pin == GND_PIN) {
-            continue;
-        }
-        if (ioport.digitalRead(pin) == LOW) {
-            inputState |= 1 << pin;
-        }
-    }
-    return inputState;
+    return ~levels & INPUT_PIN_MASK;
 }
 
 void updateFireButtonStatistics() {
@@ -619,6 +730,7 @@ void processInput(const uint16_t hardwareInput) {
 
     handleModeSwitch();
     handleMouseSpeedButtons();
+    handleDrawButtons();
     handleSwitch3();
     handleUpDoubleTap();
     handleDownDoubleTap();
@@ -710,7 +822,15 @@ bool initializeDisplay() {
     return displayInitialized;
 }
 
+void reenumerateUsb() {
+    USBDevice.detach();
+    delay(USB_REENUMERATION_DELAY_MILLIS);
+    USBDevice.attach();
+}
+
 void setup() {
+    reenumerateUsb();
+    SerialUSB.begin(SERIAL_BAUD_RATE);
     loadSettings();
     if (currentMode == BOOT_KEYBOARD) {
         BootKeyboard.begin();
@@ -722,6 +842,8 @@ void setup() {
         Gamepad.releaseAll();
         BootMouse.begin();
         BootMouse.releaseAll();
+        AbsoluteMouse.begin();
+        AbsoluteMouse.releaseAll();
     }
 
     Wire.begin();
@@ -734,11 +856,116 @@ void setup() {
     lastInputActivityTime = millis();
 }
 
+void respondToOverflowedLine() {
+    serialLineOverflowed = false;
+    serialLineLength = 0;
+    SerialUSB.println("err bad command");
+}
+
+bool readSerialLine() {
+    while (SerialUSB.available()) {
+        const char received = static_cast<char>(SerialUSB.read());
+        if (received == '\n') {
+            if (serialLineOverflowed) {
+                respondToOverflowedLine();
+                continue;
+            }
+            serialLine[serialLineLength] = '\0';
+            serialLineLength = 0;
+            return true;
+        }
+        if (received == '\r') {
+            continue;
+        }
+        if (serialLineLength == SERIAL_LINE_MAX - 1) {
+            serialLineOverflowed = true;
+        } else if (!serialLineOverflowed) {
+            serialLine[serialLineLength++] = received;
+        }
+    }
+    return false;
+}
+
+const char *getModeId() {
+    switch (currentMode) {
+        case KEYBOARD: return "keyboard";
+        case GAMEPAD: return "gamepad";
+        case BOOT_KEYBOARD: return "bootkb";
+        case MOUSE: return "mouse";
+        case DRAW: return "draw";
+        default: return "unknown";
+    }
+}
+
+const char *getDrawStateId() {
+    switch (drawSession.state()) {
+        case DrawState::READY: return "ready";
+        case DrawState::STARTED: return "started";
+        case DrawState::DRAWING: return "drawing";
+        case DrawState::ABORTED: return "aborted";
+        default: return "idle";
+    }
+}
+
+void reportStatus() {
+    SerialUSB.print(getModeId());
+    SerialUSB.print(" ");
+    SerialUSB.println(getDrawStateId());
+}
+
+void wakeDisplay() {
+    const bool displayWasOff = displayOff;
+    lastInputActivityTime = millis();
+    updateDisplayPowerState();
+    if (displayWasOff) {
+        updateDisplay();
+    }
+}
+
+void handleSerial() {
+    if (drawSession.isBusy() || !readSerialLine()) {
+        return;
+    }
+    if (isQuery(serialLine, "ID")) {
+        SerialUSB.println(DEVICE_ID);
+        return;
+    }
+    if (isQuery(serialLine, "STATUS")) {
+        reportStatus();
+        return;
+    }
+    wakeDisplay();
+    if (currentMode == DRAW) {
+        drawSession.submitLine(serialLine, millis());
+    } else {
+        SerialUSB.println("err not in draw mode");
+    }
+}
+
+void tickDrawSession() {
+    if (currentMode != DRAW || millis() - lastDrawTickTime < DRAW_TICK_INTERVAL_MILLIS) {
+        return;
+    }
+    lastDrawTickTime = millis();
+    drawSession.tick(lastDrawTickTime);
+}
+
+void refreshDisplayOnDrawStateChange() {
+    const DrawState drawState = drawSession.state();
+    if (currentMode == DRAW && drawState != lastShownDrawState) {
+        lastShownDrawState = drawState;
+        updateDisplay();
+    }
+}
+
 void loop() {
+    handleSerial();
+    tickDrawSession();
     if (!displayUpdatedAtLeastOnce && millis() - loopStartTime >= 2000) {
         updateDisplay();
         displayUpdatedAtLeastOnce = true;
     }
     readPins();
     savePendingSettings();
+    refreshDisplayOnDrawStateChange();
 }
