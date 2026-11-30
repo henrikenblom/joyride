@@ -18,6 +18,15 @@ def build_drawing_prompt(subject: str) -> str:
     return PROMPT_TEMPLATE.format(subject=subject, limit=GRID_LIMIT, max_points=MAX_POINTS)
 
 
+SYSTEM_PROMPT = "You draw line drawings as JSON."
+FAST_CLI_OPTIONS = [
+    "--tools", "",
+    "--strict-mcp-config",
+    "--no-session-persistence",
+    "--system-prompt", SYSTEM_PROMPT,
+]
+
+
 def ask_llm(prompt: str) -> str:
-    completed = subprocess.run(["claude", "-p", prompt], capture_output=True, text=True, check=True)
+    completed = subprocess.run(["claude", "-p", prompt, *FAST_CLI_OPTIONS], capture_output=True, text=True, check=True)
     return completed.stdout
