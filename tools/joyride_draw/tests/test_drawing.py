@@ -35,7 +35,7 @@ def test_parse_clamps_points_to_grid():
 
 
 def test_parse_rejects_too_many_points():
-    stroke = [[i % 100, 0] for i in range(151)]
+    stroke = [[i % 100, 0] for i in range(401)]
     with pytest.raises(DrawingFormatError):
         parse_drawing(json.dumps({"strokes": [stroke]}))
 

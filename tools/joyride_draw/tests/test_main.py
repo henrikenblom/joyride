@@ -66,5 +66,5 @@ def test_unknown_input_explains_usage():
 
 def test_build_prompt_mentions_subject_grid_and_limit():
     prompt = build_drawing_prompt("airhockey")
-    for expected in ["airhockey", "-100", "100", "150"]:
+    for expected in ["airhockey", "-100", "100", "400", "detail", "curve"]:
         assert expected in prompt

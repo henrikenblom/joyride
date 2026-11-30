@@ -2,7 +2,7 @@ import json
 from dataclasses import dataclass
 
 GRID_LIMIT = 100
-MAX_POINTS = 150
+MAX_POINTS = 400
 
 Point = tuple[float, float]
 

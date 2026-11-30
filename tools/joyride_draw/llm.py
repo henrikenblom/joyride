@@ -3,7 +3,8 @@ import subprocess
 from .drawing import GRID_LIMIT, MAX_POINTS
 
 PROMPT_TEMPLATE = """Draw "{subject}" as a simple line drawing for a game of skribbl.io.
-Make it instantly recognizable with as few lines as possible, like a quick doodle.
+Make it instantly recognizable, like a skilled player's drawing: include the characteristic details that tell it apart from similar things.
+Draw every curve smoothly, using enough points that circles and arcs look round rather than angular.
 
 Coordinates are on a grid from -{limit} to {limit} on both axes. x grows to the right, y grows downwards.
 Use at most {max_points} points in total.
