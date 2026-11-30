@@ -127,3 +127,28 @@ def test_orange_matches_orange_not_brown():
     palette = JSPAINT_LIKE + [Patch((129, 61, 14), 99, 0)]
     assert nearest_patch((240, 150, 50), palette).color == (255, 122, 73)
     assert nearest_patch((130, 80, 40), palette).color == (129, 61, 14)
+
+
+def gapless_tight_palette():
+    columns, rows, cell = 13, 2, 24
+    colors = [[((column * 19) % 256, (row * 120 + column * 7) % 256, (column * 53) % 256) for column in range(columns)]
+              for row in range(rows)]
+    image = Image.new("RGB", (columns * cell, rows * cell))
+    draw = ImageDraw.Draw(image)
+    for row, row_colors in enumerate(colors):
+        for column, color in enumerate(row_colors):
+            draw.rectangle([column * cell, row * cell, (column + 1) * cell - 1, (row + 1) * cell - 1], fill=color)
+    return image.crop((3, 1, image.width - 2, image.height - 1)), colors
+
+
+def test_finds_gapless_patches_cropped_inside_the_outer_cells():
+    image, colors = gapless_tight_palette()
+    patches = detect_patches(image, 0, 0, image.width, image.height)
+    assert sorted(patch.color for patch in patches) == sorted(color for row in colors for color in row)
+
+
+def test_a_small_stray_square_does_not_hide_the_palette():
+    image, colors = gapless_tight_palette()
+    ImageDraw.Draw(image).rectangle([100, 15, 107, 22], fill=(250, 250, 250))
+    patches = detect_patches(image, 0, 0, image.width, image.height)
+    assert len(patches) >= 25

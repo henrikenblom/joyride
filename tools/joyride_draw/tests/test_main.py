@@ -38,6 +38,11 @@ BLACK = (0, 0, 0)
 DRAWING = [(BLACK, [(-100, 0), (100, 0)])]
 
 
+def no_screen_capture(*area):
+    from tools.joyride_draw.cursor import CaptureError
+    raise CaptureError("no screen in tests")
+
+
 def make_session(drawings=(), port=None, escape_after=None):
     remaining = list(drawings)
     generated_colored = []
@@ -61,6 +66,7 @@ def make_session(drawings=(), port=None, escape_after=None):
                       locate_cursor=lambda: ScreenPosition(x=100, y=200, width=3440, height=1440),
                       save_area=lambda area: None,
                       sleep=lambda seconds: None,
+                      capture_region=no_screen_capture,
                       listen_for_escape=lambda: nullcontext(escape_pressed))
     session.generated_colored = generated_colored
     return session, subjects
@@ -353,3 +359,57 @@ def test_palette_reports_a_failed_screenshot_instead_of_crashing():
     session.capture_region = failing_capture
     assert "Screen Recording" in handle_input("palette", session)
     assert session.palette == []
+
+
+def screen_with_palette(palette_left, palette_top):
+    from PIL import Image
+    from tools.joyride_draw.tests.test_palette import DENSITY, palette_image
+    image, _, _ = palette_image()
+    screen = Image.new("RGB", (800 * DENSITY, 400 * DENSITY), (34, 83, 146))
+    screen.paste(image, (palette_left * DENSITY, palette_top * DENSITY))
+
+    def capture(left, top, width, height):
+        return screen.crop((left * DENSITY, top * DENSITY, (left + width) * DENSITY, (top + height) * DENSITY))
+
+    return capture
+
+
+def calibrated_palette(palette_left, palette_top):
+    from tools.joyride_draw.tests.test_palette import palette_image
+    _, width, height = palette_image()
+    session, _ = make_session()
+    session.save_palette = lambda patches: None
+    session.wait_for_click = make_clicks(screen_point(palette_left, palette_top),
+                                         screen_point(palette_left + width, palette_top + height))
+    session.capture_region = screen_with_palette(palette_left, palette_top)
+    handle_input("palette", session)
+    return session.palette
+
+
+def red_click_target(session):
+    lines = session.port.drawing_lines()
+    return next(lines[i + 1] for i in range(len(lines) - 3)
+                if lines[i] == b"PU\n" and lines[i + 2] == b"PD\n" and lines[i + 3] == b"PU\n"
+                and lines[i + 1].startswith(b"GO"))
+
+
+def test_follows_a_palette_that_moved_since_calibration():
+    from tools.joyride_draw.tests.test_palette import CELL_POINTS
+    saved = calibrated_palette(300, 200)
+    red = next(patch for patch in saved if patch.color == (200, 30, 30))
+    session, _ = make_session([[((210, 40, 30), [(0, 0), (10, 0)])]])
+    session.palette = saved
+    session.capture_region = screen_with_palette(300 + CELL_POINTS, 200)
+    assert handle_input("draw balloon", session) == "Done"
+    origin_x, origin_y = session.port.drawing_lines()[0].split()[1:3]
+    assert red_click_target(session) == f"GO {red.x + CELL_POINTS - int(origin_x)} {red.y - int(origin_y)}\n".encode()
+
+
+def test_keeps_the_saved_palette_when_it_cannot_be_found():
+    saved = calibrated_palette(300, 200)
+    red = next(patch for patch in saved if patch.color == (200, 30, 30))
+    session, _ = make_session([[((210, 40, 30), [(0, 0), (10, 0)])]])
+    session.palette = saved
+    assert handle_input("draw balloon", session) == "Done"
+    origin_x, origin_y = session.port.drawing_lines()[0].split()[1:3]
+    assert red_click_target(session) == f"GO {red.x - int(origin_x)} {red.y - int(origin_y)}\n".encode()

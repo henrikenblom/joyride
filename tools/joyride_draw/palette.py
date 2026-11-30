@@ -1,25 +1,23 @@
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 from skimage.color import rgb2lab
-from skimage.measure import label, regionprops
 
 PALETTE_FILE = Path.home() / ".config" / "joyride" / "palette.json"
-COLOR_BUCKET = 12
-MIN_PATCH_PIXELS = 30
-MIN_FILL_RATIO = 0.8
-MAX_ASPECT_RATIO = 3.0
+MIN_PATCH_POINTS = 6
+MAX_RUN_FRACTION = 0.34
+RUN_COLOR_STEP = 12
+MIN_WIDTH_OF_MEDIAN = 0.5
 WHITE_LIGHTNESS = 92.0
 WHITE_CHROMA = 12.0
 COLORFUL_CHROMA = 18.0
 LIGHTNESS_WEIGHT = 0.5
 HUE_LIGHTNESS_WEIGHT = 0.6
-SAME_POSITION_POINTS = 3
-CELL_SAMPLE_FRACTION = 0.2
-UNIFORM_COLOR_SPREAD = 10.0
+SEARCH_MARGIN_POINTS = 100
+SAME_COLOR_DISTANCE = 20.0
 
 Color = tuple[int, int, int]
 
@@ -31,88 +29,79 @@ class Patch:
     y: int
 
 
-def color_buckets(pixels: np.ndarray) -> np.ndarray:
-    quantized = pixels.astype(np.int32) // COLOR_BUCKET
-    return quantized[..., 0] * 10000 + quantized[..., 1] * 100 + quantized[..., 2]
+@dataclass
+class ScannedPatch:
+    color: Color
+    left: int
+    right: int
+    last_row: int
+    center_xs: list[float] = field(default_factory=list)
+    rows: list[int] = field(default_factory=list)
+    widths: list[int] = field(default_factory=list)
+
+    def overlaps(self, start: int, end: int) -> bool:
+        return start < self.right and self.left < end
+
+    def add_run(self, row: int, start: int, end: int) -> None:
+        self.left, self.right, self.last_row = start, end, row
+        self.center_xs.append((start + end) / 2)
+        self.rows.append(row)
+        self.widths.append(end - start)
 
 
-def touches_edge(bbox: tuple[int, int, int, int], shape: tuple[int, int]) -> bool:
-    top, left, bottom, right = bbox
-    return top == 0 or left == 0 or bottom == shape[0] or right == shape[1]
+def run_boundaries(row_pixels: np.ndarray) -> list[int]:
+    steps = np.abs(np.diff(row_pixels.astype(np.int32), axis=0)).max(axis=1)
+    return [0, *(np.nonzero(steps > RUN_COLOR_STEP)[0] + 1).tolist(), len(row_pixels)]
 
 
-def is_patch_shaped(region, shape: tuple[int, int]) -> bool:
-    top, left, bottom, right = region.bbox
-    height, width = bottom - top, right - left
-    aspect = max(height, width) / min(height, width)
-    return (region.area >= MIN_PATCH_PIXELS
-            and region.area / (height * width) >= MIN_FILL_RATIO
-            and aspect <= MAX_ASPECT_RATIO
-            and not touches_edge(region.bbox, shape))
+def color_runs(row_pixels: np.ndarray, min_length: int, max_length: int) -> list[tuple[int, int]]:
+    boundaries = run_boundaries(row_pixels)
+    return [(start, end) for start, end in zip(boundaries, boundaries[1:]) if min_length <= end - start <= max_length]
 
 
-def distinct_positions(values: list[int]) -> list[int]:
-    positions: list[int] = []
-    for value in sorted(values):
-        if not positions or value - positions[-1] > SAME_POSITION_POINTS:
-            positions.append(value)
-    return positions
+def run_color(row_pixels: np.ndarray, start: int, end: int) -> Color:
+    return tuple(int(round(value)) for value in row_pixels[start:end].mean(axis=0))
 
 
-def grid_step(positions: list[int]) -> float | None:
-    if len(positions) < 2:
-        return None
-    return float(np.median(np.diff(positions)))
+def continued_patch(open_patches: list[ScannedPatch], color: Color, start: int, end: int) -> ScannedPatch | None:
+    return next((patch for patch in open_patches if patch.overlaps(start, end) and same_color(patch.color, color)), None)
 
 
-def grid_line(anchor: int, step: float, start: int, end: int) -> list[float]:
-    first = anchor - step * int((anchor - start) / step)
-    return [value for value in np.arange(first, end, step) if start < value < end]
+def scan_patches(pixels: np.ndarray, min_length: int) -> list[ScannedPatch]:
+    max_length = int(pixels.shape[1] * MAX_RUN_FRACTION)
+    patches: list[ScannedPatch] = []
+    for row, row_pixels in enumerate(pixels):
+        open_patches = [patch for patch in patches if patch.last_row == row - 1]
+        for start, end in color_runs(row_pixels, min_length, max_length):
+            color = run_color(row_pixels, start, end)
+            patch = continued_patch(open_patches, color, start, end)
+            if patch is None:
+                patch = ScannedPatch(color, start, end, row)
+                patches.append(patch)
+            patch.add_run(row, start, end)
+    tall_enough = [patch for patch in patches if len(patch.rows) >= min_length]
+    return wide_enough(tall_enough)
 
 
-def sample_cell(pixels: np.ndarray, center_x: float, center_y: float, radius: int) -> Color | None:
-    row, column = int(center_y), int(center_x)
-    window = pixels[max(0, row - radius):row + radius + 1, max(0, column - radius):column + radius + 1].reshape(-1, 3)
-    if window.size == 0 or window.std(axis=0).max() > UNIFORM_COLOR_SPREAD:
-        return None
-    return tuple(int(round(value)) for value in window.mean(axis=0))
+def patch_width(patch: ScannedPatch) -> float:
+    return float(np.median(patch.widths))
 
 
-def complete_grid(found: list[Patch], pixels: np.ndarray, left: int, top: int, width: int, height: int) -> list[Patch]:
-    columns = distinct_positions([patch.x for patch in found])
-    rows = distinct_positions([patch.y for patch in found])
-    step_x = grid_step(columns)
-    if step_x is None:
-        return found
-    step_y = grid_step(rows) or step_x
-    scale_x, scale_y = pixels.shape[1] / width, pixels.shape[0] / height
-    radius = max(1, int(min(step_x * scale_x, step_y * scale_y) * CELL_SAMPLE_FRACTION))
-    patches = []
-    for y in grid_line(rows[0], step_y, top, top + height):
-        for x in grid_line(columns[0], step_x, left, left + width):
-            color = sample_cell(pixels, (x - left) * scale_x, (y - top) * scale_y, radius)
-            if color is not None:
-                patches.append(Patch(color, round(x), round(y)))
-    return patches
+def wide_enough(patches: list[ScannedPatch]) -> list[ScannedPatch]:
+    if not patches:
+        return patches
+    minimum = MIN_WIDTH_OF_MEDIAN * float(np.median([patch_width(patch) for patch in patches]))
+    return [patch for patch in patches if patch_width(patch) >= minimum]
 
 
 def detect_patches(image: Image.Image, left: int, top: int, width: int, height: int) -> list[Patch]:
     pixels = np.asarray(image.convert("RGB"))
-    return complete_grid(box_patches(pixels, left, top, width, height), pixels, left, top, width, height)
-
-
-def box_patches(pixels: np.ndarray, left: int, top: int, width: int, height: int) -> list[Patch]:
-    regions = label(color_buckets(pixels), background=-1, connectivity=1)
     scale_x, scale_y = width / pixels.shape[1], height / pixels.shape[0]
-    patches = []
-    for region in regionprops(regions):
-        if not is_patch_shaped(region, pixels.shape[:2]):
-            continue
-        rows, columns = region.coords[:, 0], region.coords[:, 1]
-        color = tuple(int(round(value)) for value in pixels[rows, columns].mean(axis=0))
-        center_row, center_column = region.centroid
-        patches.append(Patch(color, round(left + (center_column + 0.5) * scale_x), round(top + (center_row + 0.5) * scale_y)))
-    return patches
+    min_length = max(2, round(MIN_PATCH_POINTS / scale_x))
+    return [Patch(patch.color,
+                  round(left + (np.mean(patch.center_xs) + 0.5) * scale_x),
+                  round(top + (np.mean(patch.rows) + 0.5) * scale_y))
+            for patch in scan_patches(pixels, min_length)]
 
 
 def lab(color: Color) -> np.ndarray:
@@ -158,6 +147,37 @@ def nearest_patch(color: Color, patches: list[Patch]) -> Patch | None:
     if not candidates:
         return None
     return min(candidates, key=lambda candidate: color_distance(candidate[1], target))[0]
+
+
+def search_region(patches: list[Patch]) -> tuple[int, int, int, int]:
+    left = max(0, min(patch.x for patch in patches) - SEARCH_MARGIN_POINTS)
+    top = max(0, min(patch.y for patch in patches) - SEARCH_MARGIN_POINTS)
+    right = max(patch.x for patch in patches) + SEARCH_MARGIN_POINTS
+    bottom = max(patch.y for patch in patches) + SEARCH_MARGIN_POINTS
+    return left, top, right - left, bottom - top
+
+
+def same_color(a: Color, b: Color) -> bool:
+    return float(np.linalg.norm(np.subtract(a, b))) <= SAME_COLOR_DISTANCE
+
+
+def screen_distance(a: Patch, b: Patch) -> float:
+    return float(np.hypot(a.x - b.x, a.y - b.y))
+
+
+def relocated(patch: Patch, found: list[Patch]) -> Patch | None:
+    matches = [candidate for candidate in found if same_color(candidate.color, patch.color)]
+    if not matches:
+        return None
+    nearest = min(matches, key=lambda candidate: screen_distance(candidate, patch))
+    return Patch(patch.color, nearest.x, nearest.y)
+
+
+def relocate_palette(saved: list[Patch], found: list[Patch]) -> list[Patch] | None:
+    moved = [relocated(patch, found) for patch in saved]
+    if any(patch is None for patch in moved):
+        return None
+    return moved
 
 
 def save_palette(patches: list[Patch], path: Path = PALETTE_FILE) -> None:

@@ -15,7 +15,8 @@ from .drawing import MAX_POINTS, begin_command, stroke_commands
 from .keyboard import escape_listener
 from .link import ReconnectingPort, StreamResult, find_joyride_port, query_status, send_line, stream_commands
 from .imagegen import generate_strokes
-from .palette import Patch, detect_patches, lightness, load_palette, nearest_patch, save_palette
+from .palette import (Patch, detect_patches, lightness, load_palette, nearest_patch, relocate_palette, save_palette,
+                      search_region)
 from .trace import ColoredStroke, Stroke
 
 DEFAULT_SIZE = 400
@@ -222,6 +223,17 @@ def wait_for_drawing_and_play(drawing: Future, session: Session) -> str | None:
     return stop_reason
 
 
+def current_palette(session: Session) -> list[Patch]:
+    if not session.palette:
+        return session.palette
+    region = search_region(session.palette)
+    try:
+        image = session.capture_region(*region)
+    except CaptureError:
+        return session.palette
+    return relocate_palette(session.palette, detect_patches(image, *region)) or session.palette
+
+
 def draw_generated(drawing: Future, session: Session) -> str:
     stop_reason = wait_for_drawing_and_play(drawing, session)
     if stop_reason is not None:
@@ -229,7 +241,7 @@ def draw_generated(drawing: Future, session: Session) -> str:
     strokes = drawing.result()
     if not strokes:
         return "Couldn't trace a drawing from the image"
-    result, message, _ = draw_strokes(color_groups(strokes, session.palette), session)
+    result, message, _ = draw_strokes(color_groups(strokes, current_palette(session)), session)
     return STREAM_MESSAGES.get(result, f"Error: {message}")
 
 
