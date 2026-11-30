@@ -27,7 +27,7 @@ DrawState DrawSession::state() const {
 }
 
 void DrawSession::submitLine(const char *line, const unsigned long nowMillis) {
-    lastLineMillis = nowMillis;
+    lastActivityMillis = nowMillis;
     const DrawCommand command = parseDrawCommand(line);
     if (aborted && command.type != DrawCommandType::BEGIN) {
         output.respond(RESPONSE_ABORTED);
@@ -113,6 +113,7 @@ void DrawSession::tick(const unsigned long nowMillis) {
         releaseIdlePen(nowMillis);
         return;
     }
+    lastActivityMillis = nowMillis;
     int8_t deltaX = 0;
     int8_t deltaY = 0;
     if (stepper.nextStep(deltaX, deltaY)) {
@@ -122,7 +123,7 @@ void DrawSession::tick(const unsigned long nowMillis) {
 }
 
 void DrawSession::releaseIdlePen(const unsigned long nowMillis) {
-    if (penDown && nowMillis - lastLineMillis >= idlePenTimeoutMillis) {
+    if (penDown && nowMillis - lastActivityMillis >= idlePenTimeoutMillis) {
         setPen(false);
     }
 }

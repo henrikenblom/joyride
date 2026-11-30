@@ -172,6 +172,17 @@ void test_idle_timeout_releases_pen() {
     TEST_ASSERT_FALSE(output->penIsDown());
 }
 
+void test_long_go_keeps_pen_down_after_finishing() {
+    submitAndRun("PD");
+    submit("GO 1000 0");
+    while (session->isBusy()) {
+        now += 10;
+        session->tick(now);
+    }
+    session->tick(now);
+    TEST_ASSERT_TRUE(output->penIsDown());
+}
+
 void test_reset_releases_pen() {
     submitAndRun("PD");
     const int responsesBefore = output->responseCount;
@@ -199,6 +210,7 @@ int main() {
     RUN_TEST(test_aborted_rejects_until_begin);
     RUN_TEST(test_abort_while_idle_aborts_next_command);
     RUN_TEST(test_idle_timeout_releases_pen);
+    RUN_TEST(test_long_go_keeps_pen_down_after_finishing);
     RUN_TEST(test_reset_releases_pen);
     RUN_TEST(test_state_is_drawing_while_busy);
     return UNITY_END();

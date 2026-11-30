@@ -55,5 +55,5 @@ private:
     bool penDown = false;
     int16_t positionX = 0;
     int16_t positionY = 0;
-    unsigned long lastLineMillis = 0;
+    unsigned long lastActivityMillis = 0;
 };
