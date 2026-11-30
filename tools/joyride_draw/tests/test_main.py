@@ -15,7 +15,7 @@ def make_session(llm_answers, port=None):
         prompts.append(prompt)
         return answers.pop(0)
 
-    session = Session(ask_llm=fake_llm, port=port or FakePort([b"ok\n"] * 20), countdown=lambda: None)
+    session = Session(ask_llm=fake_llm, port=port or FakePort([b"ok\n"] * 20))
     return session, prompts
 
 

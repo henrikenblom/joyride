@@ -39,7 +39,7 @@ joyride> size: 800 600
 joyride> draw: balloon
 ```
 
-`size: <width> <height>` sets the maximum drawing size (default 600 × 600). The unit is mouse movement, not screen pixels: with macOS pointer acceleration on, one unit is roughly a quarter of a pixel. After `draw:`, you have three seconds to place the cursor where the center of the drawing should be.
+`size: <width> <height>` sets the maximum drawing size (default 600 × 600). The unit is mouse movement, not screen pixels: with macOS pointer acceleration on, one unit is roughly a quarter of a pixel. After `draw:`, place the cursor where the center of the drawing should be while the LLM is thinking. The drawing starts as soon as the answer arrives.
 
 #### Serial protocol
 

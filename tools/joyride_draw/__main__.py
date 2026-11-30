@@ -1,7 +1,6 @@
 import argparse
 import subprocess
 import sys
-import time
 from dataclasses import dataclass
 from typing import Callable
 
@@ -10,7 +9,6 @@ from .link import StreamResult, find_joyride_port, stream_commands
 from .llm import ask_llm, build_drawing_prompt
 
 DEFAULT_SIZE = 600
-COUNTDOWN_SECONDS = 3
 SERIAL_TIMEOUT_SECONDS = 30
 LLM_ATTEMPTS = 2
 USAGE = "Commands: 'draw: <thing>', 'size: <width> <height>', 'quit'"
@@ -18,17 +16,10 @@ QUIT_WORDS = {"quit", "exit"}
 STREAM_MESSAGES = {StreamResult.DONE: "Done", StreamResult.ABORTED: "Aborted"}
 
 
-def countdown() -> None:
-    for remaining in range(COUNTDOWN_SECONDS, 0, -1):
-        print(f"  {remaining}...")
-        time.sleep(1)
-
-
 @dataclass
 class Session:
     port: object
     ask_llm: Callable[[str], str] = ask_llm
-    countdown: Callable[[], None] = countdown
     width: int = DEFAULT_SIZE
     height: int = DEFAULT_SIZE
 
@@ -55,7 +46,7 @@ def request_drawing(subject: str, session: Session):
 def handle_draw(subject: str, session: Session) -> str:
     if not subject:
         return "Usage: draw: <thing>"
-    print(f"Asking the LLM for {subject}...")
+    print(f"Asking the LLM for {subject}... place the cursor at the center of the drawing")
     try:
         drawing, error = request_drawing(subject, session)
     except (subprocess.CalledProcessError, FileNotFoundError) as llm_error:
@@ -63,8 +54,7 @@ def handle_draw(subject: str, session: Session) -> str:
     if error:
         return error
     commands = to_commands(scale_drawing(drawing, session.width, session.height))
-    print(f"Drawing {subject}... place the cursor at the center")
-    session.countdown()
+    print(f"Drawing {subject}...")
     result, message = stream_commands(session.port, commands)
     return STREAM_MESSAGES.get(result, f"Error: {message}")
 
