@@ -24,15 +24,14 @@ def make_session(llm_answers, port=None):
 def test_size_command_updates_session():
     session, _ = make_session([])
     handle_input("size: 100 250", session)
-    assert (session.width, session.height) == (100, 250)
+    assert session.size == (100, 250)
 
 
 def test_size_command_rejects_bad_input():
     session, _ = make_session([])
-    before = (session.width, session.height)
     message = handle_input("size: x", session)
     assert message
-    assert (session.width, session.height) == before
+    assert session.size is None
 
 
 def test_draw_retries_once_on_bad_json():
@@ -67,6 +66,56 @@ def test_draw_refuses_when_cursor_is_off_the_main_display():
     assert session.port.written == []
 
 
+def make_clicks(*positions):
+    remaining = list(positions)
+    return lambda: remaining.pop(0)
+
+
+def screen_point(x, y):
+    return ScreenPosition(x=x, y=y, width=3440, height=1440)
+
+
+def test_calibrate_records_area():
+    session, _ = make_session([])
+    session.wait_for_click = make_clicks(screen_point(100, 100), screen_point(1100, 600))
+    message = handle_input("calibrate", session)
+    assert (session.area.left, session.area.top, session.area.right, session.area.bottom) == (100, 100, 1100, 600)
+    assert "1000 x 500" in message
+
+
+def test_calibrate_rejects_empty_area():
+    session, _ = make_session([])
+    session.wait_for_click = make_clicks(screen_point(100, 100), screen_point(100, 100))
+    message = handle_input("calibrate", session)
+    assert session.area is None
+    assert "corner" in message
+
+
+def test_calibrate_rejects_click_off_the_main_display():
+    session, _ = make_session([])
+
+    def off_screen():
+        raise CursorError("Move the cursor to the main display")
+
+    session.wait_for_click = off_screen
+    assert "main display" in handle_input("calibrate", session)
+    assert session.area is None
+
+
+def test_draw_uses_calibrated_area_instead_of_cursor():
+    session, _ = make_session([VALID_DRAWING])
+    session.wait_for_click = make_clicks(screen_point(100, 100), screen_point(1100, 600))
+    handle_input("calibrate", session)
+
+    def cursor_must_not_be_read():
+        raise AssertionError("cursor read")
+
+    session.locate_cursor = cursor_must_not_be_read
+    assert handle_input("draw: balloon", session) == "Done"
+    assert session.port.written[0] == b"BEGIN 600 350 3440 1440\n"
+    assert b"GO -450 0\n" in session.port.written
+
+
 def test_quit_returns_none():
     session, _ = make_session([])
     assert handle_input("quit", session) is None
@@ -74,7 +123,9 @@ def test_quit_returns_none():
 
 def test_unknown_input_explains_usage():
     session, _ = make_session([])
-    assert "draw:" in handle_input("hello", session)
+    message = handle_input("hello", session)
+    assert "draw:" in message
+    assert "calibrate" in message
 
 
 def test_build_prompt_mentions_subject_grid_and_limit():

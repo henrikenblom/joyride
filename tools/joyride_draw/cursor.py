@@ -1,11 +1,17 @@
 import subprocess
 from dataclasses import dataclass
 
-CURSOR_SCRIPT = (
-    "ObjC.import('AppKit');"
+REPORT_CURSOR = (
     "var cursor = $.NSEvent.mouseLocation;"
     "var screen = $.NSScreen.screens.objectAtIndex(0).frame;"
     "[cursor.x, cursor.y, screen.size.width, screen.size.height].join(',')"
+)
+CURSOR_SCRIPT = "ObjC.import('AppKit');" + REPORT_CURSOR
+CLICK_SCRIPT = (
+    "ObjC.import('AppKit');"
+    "while (($.NSEvent.pressedMouseButtons & 1) === 0) { delay(0.02); }"
+    "while (($.NSEvent.pressedMouseButtons & 1) !== 0) { delay(0.02); }"
+    + REPORT_CURSOR
 )
 OFF_SCREEN_MESSAGE = "Move the cursor to the main display. The joyride can only draw there."
 
@@ -36,6 +42,14 @@ def parse_cursor_reply(reply: str) -> ScreenPosition:
     return ScreenPosition(x=round(x), y=round(height - y), width=round(width), height=round(height))
 
 
-def locate_cursor() -> ScreenPosition:
-    completed = subprocess.run(["osascript", "-l", "JavaScript", "-e", CURSOR_SCRIPT], capture_output=True, text=True)
+def run_cursor_script(script: str) -> ScreenPosition:
+    completed = subprocess.run(["osascript", "-l", "JavaScript", "-e", script], capture_output=True, text=True)
     return parse_cursor_reply(completed.stdout or completed.stderr)
+
+
+def locate_cursor() -> ScreenPosition:
+    return run_cursor_script(CURSOR_SCRIPT)
+
+
+def wait_for_click() -> ScreenPosition:
+    return run_cursor_script(CLICK_SCRIPT)
