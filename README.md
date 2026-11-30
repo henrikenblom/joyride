@@ -26,7 +26,7 @@ In Draw mode the joyride draws by itself. It takes over the mouse and executes d
 
 #### Prompting tool
 
-The prompting tool asks Gemini (`gemini-3.1-flash-lite-image`) for a black-and-white line drawing, traces the lines into strokes, and draws them. Generating an image takes about 4 seconds and costs about $0.034 on a paid Gemini API account (the free tier doesn't include image models). Put your API key in `~/.config/joyride/gemini_api_key` (or set `GEMINI_API_KEY`). The last generated image is saved in `~/.config/joyride/last_image.png`:
+The prompting tool asks Gemini (`gemini-3.1-flash-lite-image`) for a black-and-white line drawing, traces the lines into strokes, and draws them. Generating an image takes about 4 seconds and costs about $0.034 on a paid Gemini API account (the free tier doesn't include image models). Put your API key in `~/.config/joyride/gemini_api_key` (or set `GEMINI_API_KEY`). Every generated image is cached in `~/.config/joyride/cache/`, keyed by the prompt (case and extra spaces in the subject don't matter), so drawing the same thing again is instant and free; delete the folder to clear it. The last image used is also saved in `~/.config/joyride/last_image.png`:
 
 ```
 python3 -m venv .venv

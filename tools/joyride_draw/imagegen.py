@@ -1,5 +1,7 @@
+import hashlib
 import os
 from io import BytesIO
+from typing import Callable
 from pathlib import Path
 
 from google import genai
@@ -10,6 +12,7 @@ from .trace import ColoredStroke, image_to_colored_strokes
 
 API_KEY_FILE = Path.home() / ".config" / "joyride" / "gemini_api_key"
 IMAGE_MODEL = "gemini-3.1-flash-lite-image"
+CACHE_DIR = Path.home() / ".config" / "joyride" / "cache"
 LAST_IMAGE_FILE = Path.home() / ".config" / "joyride" / "last_image.png"
 LINE_ART_PROMPT = (
     "A simple black line drawing of {subject}, like a skilled player's doodle in a drawing guessing game. "
@@ -65,7 +68,29 @@ def save_image(image: Image.Image, path: Path) -> None:
     image.save(path)
 
 
+def normalize_subject(subject: str) -> str:
+    return " ".join(subject.lower().split())
+
+
+def cache_path(subject: str, colored: bool, cache_dir: Path) -> Path:
+    key = f"{IMAGE_MODEL}\n{line_art_prompt(subject, colored)}"
+    return cache_dir / f"{hashlib.sha256(key.encode()).hexdigest()}.png"
+
+
+def cached_line_art(subject: str, colored: bool,
+                    generate: Callable[[str, bool], Image.Image] = generate_line_art,
+                    cache_dir: Path = CACHE_DIR) -> Image.Image:
+    normalized = normalize_subject(subject)
+    path = cache_path(normalized, colored, cache_dir)
+    if path.exists():
+        with Image.open(path) as cached:
+            return cached.convert("RGB")
+    image = generate(normalized, colored)
+    save_image(image, path)
+    return image
+
+
 def generate_strokes(subject: str, colored: bool) -> list[ColoredStroke]:
-    image = generate_line_art(subject, colored)
+    image = cached_line_art(subject, colored)
     save_image(image, LAST_IMAGE_FILE)
     return image_to_colored_strokes(image)
