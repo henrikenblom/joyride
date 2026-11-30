@@ -223,9 +223,9 @@ void drawFireButton(const int16_t centerX,
 
 const char *getDrawStateText() {
     switch (drawSession.state()) {
-        case DrawState::DRAWING: return "drawing";
-        case DrawState::ABORTED: return "aborted";
-        default: return "idle";
+        case DrawState::DRAWING: return "Drawing";
+        case DrawState::ABORTED: return "Aborted";
+        default: return "Idle";
     }
 }
 
@@ -288,39 +288,59 @@ void updateDisplayPowerState() {
     }
 }
 
-void updateDisplay() {
-    if (!displayInitialized || displayOff) {
-        return;
-    }
-
-    constexpr int16_t controlCenterX = 110;
-    constexpr int16_t controlCenterY = 16;
-    constexpr int16_t arrowSize = 6;
-    constexpr int16_t arrowSpacing = 8;
-    constexpr int16_t fireButtonRadius = 3;
-
-    display.clearDisplay();
-    display.setCursor(0, 0);
+void printModeLine() {
     display.print("Mode: ");
     display.print(getModeText());
     if (currentMode == MOUSE) {
         display.print(" x");
         display.print(mouseSpeedLevel);
     }
-    if (currentMode == DRAW) {
-        display.print(" ");
-        display.print(getDrawStateText());
-    }
     display.println();
+}
+
+void drawControlIndicator() {
+    constexpr int16_t controlCenterX = 110;
+    constexpr int16_t controlCenterY = 16;
+    constexpr int16_t arrowSize = 6;
+    constexpr int16_t arrowSpacing = 8;
+    constexpr int16_t fireButtonRadius = 3;
 
     drawUpArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & UP_MASK);
     drawDownArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & DOWN_MASK);
     drawLeftArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & LEFT_MASK);
     drawRightArrow(controlCenterX, controlCenterY, arrowSize, arrowSpacing, lastInput & RIGHT_MASK);
     drawFireButton(controlCenterX, controlCenterY, fireButtonRadius, lastInput & FIRE_MASK);
+}
 
-    displayStatistics();
+void drawAbortSymbol() {
+    constexpr int16_t symbolSize = 6;
+    constexpr int16_t symbolX = (SCREEN_WIDTH - symbolSize) / 2;
+    constexpr int16_t symbolY = SCREEN_HEIGHT - symbolSize;
+    display.fillRect(symbolX, symbolY, symbolSize, symbolSize, SSD1306_WHITE);
+}
 
+void displayDrawStatus() {
+    display.print("Stat: ");
+    display.println(getDrawStateText());
+    if (drawSession.state() == DrawState::DRAWING) {
+        drawAbortSymbol();
+    }
+}
+
+void updateDisplay() {
+    if (!displayInitialized || displayOff) {
+        return;
+    }
+
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    printModeLine();
+    if (currentMode == DRAW) {
+        displayDrawStatus();
+    } else {
+        drawControlIndicator();
+        displayStatistics();
+    }
     display.display();
 }
 
@@ -836,10 +856,20 @@ bool readSerialLine() {
     return false;
 }
 
+void wakeDisplay() {
+    const bool displayWasOff = displayOff;
+    lastInputActivityTime = millis();
+    updateDisplayPowerState();
+    if (displayWasOff) {
+        updateDisplay();
+    }
+}
+
 void handleSerial() {
     if (drawSession.isBusy() || !readSerialLine()) {
         return;
     }
+    wakeDisplay();
     if (currentMode == DRAW) {
         drawSession.submitLine(serialLine, millis());
     } else {

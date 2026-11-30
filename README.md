@@ -22,7 +22,7 @@ The mouse is exposed as its own USB HID interface, since some hosts (e.g. macOS)
 
 ### Draw
 
-In Draw mode the joyride draws by itself. It takes over the mouse and executes drawing commands sent over its USB serial port. It positions the pointer absolutely, so drawings aren't distorted by pointer acceleration. On macOS, absolute positioning only reaches the **main display**, so draw there. The joystick is ignored, so you can't fight the drawing. Press the **speed down** button to abort a drawing in progress. The display shows the drawing state (idle, drawing or aborted).
+In Draw mode the joyride draws by itself. It takes over the mouse and executes drawing commands sent over its USB serial port. It positions the pointer absolutely, so drawings aren't distorted by pointer acceleration. On macOS, absolute positioning only reaches the **main display**, so draw there. The joystick is ignored, so you can't fight the drawing. Press the **speed down** button to abort a drawing in progress. The display shows the drawing state (Idle, Drawing or Aborted) and, while drawing, a stop symbol above the abort button. Incoming commands wake the display.
 
 #### Prompting tool
 
