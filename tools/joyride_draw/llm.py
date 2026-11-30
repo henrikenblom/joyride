@@ -1,0 +1,22 @@
+import subprocess
+
+from .drawing import GRID_LIMIT, MAX_POINTS
+
+PROMPT_TEMPLATE = """Draw "{subject}" as a simple line drawing for a game of skribbl.io.
+Make it instantly recognizable with as few lines as possible, like a quick doodle.
+
+Coordinates are on a grid from -{limit} to {limit} on both axes. x grows to the right, y grows downwards.
+Use at most {max_points} points in total.
+
+Reply with only a JSON object, no other text, in this shape:
+{{"strokes": [[[x, y], [x, y], ...], ...], "dots": [[x, y], ...]}}
+Each stroke is a continuous pen line through its points. "dots" are single points, like eyes. Use whole numbers."""
+
+
+def build_drawing_prompt(subject: str) -> str:
+    return PROMPT_TEMPLATE.format(subject=subject, limit=GRID_LIMIT, max_points=MAX_POINTS)
+
+
+def ask_llm(prompt: str) -> str:
+    completed = subprocess.run(["claude", "-p", prompt], capture_output=True, text=True, check=True)
+    return completed.stdout
