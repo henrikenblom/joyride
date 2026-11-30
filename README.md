@@ -26,7 +26,7 @@ In Draw mode the joyride draws by itself. It takes over the mouse and executes d
 
 #### Prompting tool
 
-The prompting tool asks an LLM (through the `claude` CLI) for a line drawing. It draws each stroke as soon as the LLM has written it, so drawing starts a few seconds after you ask:
+The prompting tool asks Gemini (`gemini-3.1-flash-lite-image`) for a black-and-white line drawing, traces the lines into strokes, and draws them. Generating an image takes about 4 seconds and costs about $0.034 on a paid Gemini API account (the free tier doesn't include image models). Put your API key in `~/.config/joyride/gemini_api_key` (or set `GEMINI_API_KEY`). The last generated image is saved in `~/.config/joyride/last_image.png`:
 
 ```
 python3 -m venv .venv
@@ -39,11 +39,11 @@ joyride> calibrate
 joyride> draw balloon
 ```
 
-After `draw <thing>`, the tool starts asking the LLM right away. If the joyride isn't in Draw mode, it asks you to switch. Then it asks you to press the **▶ (speed up)** button on the joyride. A play symbol is shown above it. This gives you time to click into the right window while the LLM is thinking. Press Esc in the tool or the abort button on the joyride to cancel.
+After `draw <thing>`, the tool starts generating the image right away (one Gemini call per `draw`, never retried). If the joyride isn't in Draw mode, it asks you to switch. Then it asks you to press the **▶ (speed up)** button on the joyride. A play symbol is shown above it. This gives you time to click into the right window while the image is being generated. Press Esc (the call is still billed) in the tool or the abort button on the joyride to cancel.
 
 `size <width> <height>` sets the maximum drawing size in screen points (default 400 × 400 when not calibrated).
 
-`calibrate` asks you to click the top-left and then the bottom-right corner of the drawing area (e.g. the skribbl canvas). After that, drawings are centered in that area and scaled to fit it, with a small margin, and the cursor position no longer matters. `size` still caps the drawing if it's smaller than the area. The calibration is saved in `~/.config/joyride/calibration.json` and reused the next time you start the tool; run `calibrate` again to change it. After `draw <thing>`, place the cursor where the center of the drawing should be while the LLM is thinking. The drawing starts as soon as the answer arrives.
+`calibrate` asks you to click the top-left and then the bottom-right corner of the drawing area (e.g. the skribbl canvas). After that, drawings are centered in that area and scaled to fit it, with a small margin, and the cursor position no longer matters. `size` still caps the drawing if it's smaller than the area. The calibration is saved in `~/.config/joyride/calibration.json` and reused the next time you start the tool; run `calibrate` again to change it. After `draw <thing>`, place the cursor where the center of the drawing should be before pressing ▶.
 
 #### Serial protocol
 

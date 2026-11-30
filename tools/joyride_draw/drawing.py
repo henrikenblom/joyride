@@ -1,54 +1,9 @@
-from typing import Iterable, Iterator
-
 from .cursor import ScreenPosition
 
 GRID_LIMIT = 100
-MAX_POINTS = 400
+MAX_POINTS = 2500
 
 Point = tuple[float, float]
-
-
-def clamp_to_grid(value: float) -> float:
-    return max(-GRID_LIMIT, min(GRID_LIMIT, value))
-
-
-def parse_point(token: str) -> Point | None:
-    parts = token.split(",")
-    if len(parts) != 2:
-        return None
-    try:
-        return clamp_to_grid(float(parts[0])), clamp_to_grid(float(parts[1]))
-    except ValueError:
-        return None
-
-
-def join_split_points(line: str) -> list[str]:
-    return line.replace(", ", ",").split()
-
-
-def parse_stroke_line(line: str) -> list[Point] | None:
-    tokens = join_split_points(line.strip())
-    points = [parse_point(token) for token in tokens]
-    if not points or any(point is None for point in points):
-        return None
-    return points
-
-
-def lines_from_chunks(chunks: Iterable[str]) -> Iterator[str]:
-    pending = ""
-    for chunk in chunks:
-        pending += chunk
-        *complete, pending = pending.split("\n")
-        yield from complete
-    if pending:
-        yield pending
-
-
-def strokes_from_chunks(chunks: Iterable[str]) -> Iterator[list[Point]]:
-    for line in lines_from_chunks(chunks):
-        stroke = parse_stroke_line(line)
-        if stroke is not None:
-            yield stroke
 
 
 def format_point(command: str, point: Point, scale: float) -> str:

@@ -1,0 +1,61 @@
+import os
+from io import BytesIO
+from pathlib import Path
+
+from google import genai
+from google.genai import errors, types
+from PIL import Image
+
+from .trace import Stroke, image_to_strokes
+
+API_KEY_FILE = Path.home() / ".config" / "joyride" / "gemini_api_key"
+IMAGE_MODEL = "gemini-3.1-flash-lite-image"
+LAST_IMAGE_FILE = Path.home() / ".config" / "joyride" / "last_image.png"
+LINE_ART_PROMPT = (
+    "A simple black line drawing of {subject}, like a skilled player's doodle in a drawing guessing game. "
+    "Thin, uniform black outlines on a pure white background. No shading, no fill, no gray, no color, no text. "
+    "One centered subject with its most recognizable features, few clean lines."
+)
+
+
+class ImageGenerationError(Exception):
+    pass
+
+
+def load_api_key(path: Path = API_KEY_FILE) -> str:
+    if path.exists():
+        return path.read_text().strip()
+    key = os.environ.get("GEMINI_API_KEY")
+    if not key:
+        raise ImageGenerationError(f"Put your Gemini API key in {path}")
+    return key
+
+
+def generate_line_art(subject: str, model: str = IMAGE_MODEL) -> Image.Image:
+    client = genai.Client(api_key=load_api_key())
+    try:
+        response = client.models.generate_content(
+            model=model,
+            contents=[LINE_ART_PROMPT.format(subject=subject)],
+            config=types.GenerateContentConfig(
+                response_modalities=["TEXT", "IMAGE"],
+                image_config=types.ImageConfig(aspect_ratio="1:1"),
+            ),
+        )
+    except errors.APIError as api_error:
+        raise ImageGenerationError(f"Gemini failed: {api_error.code} {api_error.status}") from api_error
+    for part in response.parts or []:
+        if part.inline_data is not None and part.inline_data.data:
+            return Image.open(BytesIO(part.inline_data.data))
+    raise ImageGenerationError("Gemini returned no image")
+
+
+def save_image(image: Image.Image, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image.save(path)
+
+
+def generate_strokes(subject: str) -> list[Stroke]:
+    image = generate_line_art(subject)
+    save_image(image, LAST_IMAGE_FILE)
+    return image_to_strokes(image)

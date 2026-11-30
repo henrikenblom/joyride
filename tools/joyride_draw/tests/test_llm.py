@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from tools.joyride_draw import llm
 
 
@@ -34,6 +36,21 @@ class FakeProcess:
 
     def wait(self):
         return 0
+
+
+@pytest.fixture(autouse=True)
+def reply_file(tmp_path, monkeypatch):
+    path = tmp_path / "joyride" / "last_reply.svg"
+    monkeypatch.setattr(llm, "LAST_REPLY_FILE", path)
+    return path
+
+
+def test_stream_llm_saves_reply_when_closed(monkeypatch, reply_file):
+    monkeypatch.setattr(llm.subprocess, "Popen", FakeProcess)
+    stream = llm.stream_llm("draw a cat")
+    list(stream)
+    stream.close()
+    assert reply_file.read_text() == "1,1 2,2\n3,3 4,4\n"
 
 
 def test_stream_llm_runs_fast_cli_with_streaming(monkeypatch):
@@ -73,5 +90,5 @@ def test_stream_llm_kills_cli_when_closed_early(monkeypatch):
 
 def test_build_prompt_describes_compact_format():
     prompt = llm.build_drawing_prompt("airhockey")
-    for expected in ["airhockey", "-100", "100", "400", "detail", "curve", "x,y x,y"]:
+    for expected in ["airhockey", "viewBox=\"-100 -100 200 200\"", "<path", "<circle", "80"]:
         assert expected in prompt

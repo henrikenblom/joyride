@@ -4,7 +4,6 @@ from tools.joyride_draw.__main__ import Session, handle_input
 from tools.joyride_draw.cursor import CursorError, ScreenPosition
 from tools.joyride_draw.tests.test_link import FakePort
 
-VALID_DRAWING = ["-100,0 1", "00,0\n"]
 CONTROL_COMMANDS = (b"STATUS\n", b"ARM\n", b"DISARM\n")
 
 
@@ -34,29 +33,19 @@ class FakeBoard:
         return [line for line in self.written if line not in CONTROL_COMMANDS]
 
 
-class FakeStream:
-    def __init__(self, chunks, on_close):
-        self.chunks = iter(chunks)
-        self.on_close = on_close
-
-    def __iter__(self):
-        return self
-
-    def __next__(self):
-        return next(self.chunks)
-
-    def close(self):
-        self.on_close()
+DRAWING = [[(-100, 0), (100, 0)]]
 
 
-def make_session(llm_answers, port=None, escape_after=None):
-    answers = list(llm_answers)
-    prompts = []
-    closed = []
+def make_session(drawings=(), port=None, escape_after=None):
+    remaining = list(drawings)
+    subjects = []
 
-    def fake_stream(prompt):
-        prompts.append(prompt)
-        return FakeStream(answers.pop(0), lambda: closed.append(prompt))
+    def fake_generate(subject):
+        subjects.append(subject)
+        drawing = remaining.pop(0)
+        if isinstance(drawing, Exception):
+            raise drawing
+        return drawing
 
     escape_checks = []
 
@@ -64,13 +53,12 @@ def make_session(llm_answers, port=None, escape_after=None):
         escape_checks.append(1)
         return escape_after is not None and len(escape_checks) > escape_after
 
-    session = Session(stream_llm=fake_stream, port=port or FakeBoard(),
+    session = Session(generate_drawing=fake_generate, port=port or FakeBoard(),
                       locate_cursor=lambda: ScreenPosition(x=100, y=200, width=3440, height=1440),
                       save_area=lambda area: None,
                       sleep=lambda seconds: None,
                       listen_for_escape=lambda: nullcontext(escape_pressed))
-    session.closed_streams = closed
-    return session, prompts
+    return session, subjects
 
 
 def test_size_command_updates_session():
@@ -87,7 +75,7 @@ def test_size_command_rejects_bad_input():
 
 
 def test_draw_streams_strokes_between_begin_and_end():
-    session, _ = make_session([VALID_DRAWING])
+    session, _ = make_session([DRAWING])
     assert handle_input("draw: balloon", session) == "Done"
     assert session.port.drawing_lines() == [
         b"BEGIN 100 200 3440 1440\n", b"PU\n", b"GO -200 0\n", b"PD\n", b"GO 200 0\n", b"PU\n", b"END\n",
@@ -95,35 +83,19 @@ def test_draw_streams_strokes_between_begin_and_end():
 
 
 def test_draw_stops_at_point_limit():
-    session, _ = make_session([["0,0 1,1\n"] * 300])
+    session, _ = make_session([[[(0, 0), (1, 1)]] * 1500])
     handle_input("draw: balloon", session)
     gos = [line for line in session.port.written if line.startswith(b"GO")]
-    assert len(gos) == 400
-
-
-def test_draw_retries_once_without_strokes():
-    session, prompts = make_session([["nope"], VALID_DRAWING])
-    message = handle_input("draw: balloon", session)
-    assert len(prompts) == 2
-    assert message == "Done"
-    assert session.port.drawing_lines()[0] == b"BEGIN 100 200 3440 1440\n"
-
-
-def test_draw_gives_up_after_second_empty_answer():
-    session, prompts = make_session([["nope"], ["still nope"]])
-    message = handle_input("draw: balloon", session)
-    assert len(prompts) == 2
-    assert "drawing" in message.lower()
-    assert session.port.drawing_lines() == []
+    assert len(gos) == 2500
 
 
 def test_draw_reports_aborted():
-    session, _ = make_session([VALID_DRAWING], port=FakeBoard(drawing_responses=[b"ok\n", b"aborted\n"]))
+    session, _ = make_session([DRAWING], port=FakeBoard(drawing_responses=[b"ok\n", b"aborted\n"]))
     assert handle_input("draw: balloon", session) == "Aborted"
 
 
 def test_draw_refuses_when_cursor_is_off_the_main_display():
-    session, _ = make_session([VALID_DRAWING])
+    session, _ = make_session([DRAWING])
 
     def off_screen():
         raise CursorError("Move the cursor to the main display")
@@ -179,7 +151,7 @@ def test_calibrate_rejects_click_off_the_main_display():
 
 
 def test_draw_uses_calibrated_area_instead_of_cursor():
-    session, _ = make_session([VALID_DRAWING])
+    session, _ = make_session([DRAWING])
     session.wait_for_click = make_clicks(screen_point(100, 100), screen_point(1100, 600))
     handle_input("calibrate", session)
 
@@ -199,14 +171,14 @@ def test_draw_reports_lost_connection_instead_of_crashing():
         def write(self, data):
             raise serial.SerialException("write failed")
 
-    session, _ = make_session([VALID_DRAWING], port=DeadPort([]))
+    session, _ = make_session([DRAWING], port=DeadPort([]))
     assert "connection" in handle_input("draw: balloon", session).lower()
 
 
 def test_draw_works_without_colon():
-    session, prompts = make_session([VALID_DRAWING])
+    session, subjects = make_session([DRAWING])
     assert handle_input("draw winnie the pooh", session) == "Done"
-    assert "winnie the pooh" in prompts[0]
+    assert subjects == ["winnie the pooh"]
 
 
 def test_size_works_without_colon():
@@ -217,7 +189,7 @@ def test_size_works_without_colon():
 
 def test_waits_for_draw_mode_then_for_play_button(capsys):
     board = FakeBoard(statuses=["keyboard idle", "keyboard idle", "draw idle", "draw ready", "draw started"])
-    session, _ = make_session([VALID_DRAWING], port=board)
+    session, _ = make_session([DRAWING], port=board)
     assert handle_input("draw balloon", session) == "Done"
     output = capsys.readouterr().out
     assert output.count("Draw mode") == 1
@@ -227,43 +199,27 @@ def test_waits_for_draw_mode_then_for_play_button(capsys):
     assert board.drawing_lines()[0].startswith(b"BEGIN")
 
 
-def test_llm_starts_before_waiting():
-    board = FakeBoard()
-    session, prompts = make_session([VALID_DRAWING], port=board)
-    started_with = []
-    original_stream = session.stream_llm
-
-    def recording_stream(prompt):
-        started_with.append(len(board.written))
-        return original_stream(prompt)
-
-    session.stream_llm = recording_stream
-    handle_input("draw balloon", session)
-    assert started_with == [0]
-
-
 def test_escape_cancels_waiting_and_stops_llm():
-    session, _ = make_session([VALID_DRAWING], port=FakeBoard(statuses=["keyboard idle"]), escape_after=2)
+    session, _ = make_session([DRAWING], port=FakeBoard(statuses=["keyboard idle"]), escape_after=2)
     assert handle_input("draw balloon", session) == "Cancelled"
     assert session.port.drawing_lines() == []
-    assert session.closed_streams
 
 
 def test_cancel_after_arming_disarms():
-    session, _ = make_session([VALID_DRAWING], port=FakeBoard(statuses=["draw idle", "draw ready"]), escape_after=3)
+    session, _ = make_session([DRAWING], port=FakeBoard(statuses=["draw idle", "draw ready"]), escape_after=3)
     assert handle_input("draw balloon", session) == "Cancelled"
     assert session.port.written[-1] == b"DISARM\n"
 
 
 def test_abort_while_waiting_for_play():
-    session, _ = make_session([VALID_DRAWING], port=FakeBoard(statuses=["draw idle", "draw ready", "draw aborted"]))
+    session, _ = make_session([DRAWING], port=FakeBoard(statuses=["draw idle", "draw ready", "draw aborted"]))
     assert handle_input("draw balloon", session) == "Aborted"
     assert session.port.drawing_lines() == []
 
 
 def test_rearms_after_leaving_and_reentering_draw_mode():
     board = FakeBoard(statuses=["draw idle", "keyboard idle", "draw idle", "draw ready", "draw started"])
-    session, _ = make_session([VALID_DRAWING], port=board)
+    session, _ = make_session([DRAWING], port=board)
     assert handle_input("draw balloon", session) == "Done"
     assert board.written.count(b"ARM\n") == 2
 
@@ -278,3 +234,22 @@ def test_unknown_input_explains_usage():
     message = handle_input("hello", session)
     assert "draw <thing>" in message
     assert "calibrate" in message
+
+
+def test_generation_error_is_reported_and_disarms():
+    from tools.joyride_draw.imagegen import ImageGenerationError
+    board = FakeBoard(statuses=["draw idle", "draw ready"])
+    session, _ = make_session([ImageGenerationError("Gemini failed: 429 RESOURCE_EXHAUSTED")], port=board)
+    assert handle_input("draw balloon", session) == "Gemini failed: 429 RESOURCE_EXHAUSTED"
+    assert board.drawing_lines() == []
+
+
+def test_empty_trace_is_reported():
+    session, _ = make_session([[]])
+    assert "trace" in handle_input("draw balloon", session)
+
+
+def test_generates_exactly_once_per_draw():
+    session, subjects = make_session([DRAWING, DRAWING])
+    handle_input("draw balloon", session)
+    assert subjects == ["balloon"]
