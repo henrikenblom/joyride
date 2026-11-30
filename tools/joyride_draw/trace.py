@@ -7,14 +7,14 @@ from skimage.morphology import dilation, disk, skeletonize
 
 from .drawing import GRID_LIMIT, Point
 
-WORK_SIZE = 512
-INK_THRESHOLD = 160
-LINE_THICKENING = 2
-MIN_INK_PIXELS = 30
-DOT_MAX_SIZE = 22
-MIN_STROKE_LENGTH = 6.0
-SPUR_LENGTH = 16.0
-SIMPLIFY_TOLERANCE = 1.2
+WORK_SIZE = 1024
+INK_DISTANCE_FROM_WHITE = 70
+LINE_THICKENING = 1
+MIN_INK_PIXELS = 40
+DOT_MAX_SIZE = 40
+MIN_STROKE_LENGTH = 12.0
+SPUR_LENGTH = 6.0
+SIMPLIFY_TOLERANCE = 2.0
 NEIGHBOR_OFFSETS = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
 
 Pixel = tuple[int, int]
@@ -30,8 +30,12 @@ def working_pixels(image: Image.Image) -> np.ndarray:
     return np.asarray(resized)
 
 
+def distance_from_white(pixels: np.ndarray) -> np.ndarray:
+    return np.sqrt(((255 - pixels.astype(np.int32)) ** 2).sum(axis=2))
+
+
 def ink_mask(pixels: np.ndarray) -> np.ndarray:
-    return dilation(pixels.min(axis=2) < INK_THRESHOLD, disk(LINE_THICKENING))
+    return dilation(distance_from_white(pixels) > INK_DISTANCE_FROM_WHITE, disk(LINE_THICKENING))
 
 
 class ColorSampler:
@@ -98,7 +102,45 @@ def skeleton_paths(skeleton: np.ndarray) -> list[list[Pixel]]:
         for step in neighbors(pixel, pixels):
             if edge(pixel, step) not in visited:
                 paths.append(walk(pixel, step, pixels, nodes | {pixel}, visited))
-    return [path for path in paths if pixel_length(path) >= MIN_STROKE_LENGTH and not is_spur(path, degrees)]
+    pruned = [path for path in paths if not is_spur(path, degrees)]
+    return [path for path in chain_paths(pruned) if pixel_length(path) >= MIN_STROKE_LENGTH]
+
+
+def paths_by_end(paths: list[list[Pixel]]) -> dict[Pixel, list[int]]:
+    ends: dict[Pixel, list[int]] = {}
+    for index, path in enumerate(paths):
+        ends.setdefault(path[0], []).append(index)
+        ends.setdefault(path[-1], []).append(index)
+    return ends
+
+
+def extend_chain(chain: list[Pixel], paths: list[list[Pixel]], ends: dict[Pixel, list[int]], used: set[int]) -> None:
+    while True:
+        options = [index for index in ends.get(chain[-1], []) if index not in used]
+        if not options:
+            return
+        chosen = max(options, key=lambda index: pixel_length(paths[index]))
+        used.add(chosen)
+        path = paths[chosen]
+        if path[0] != chain[-1]:
+            path = path[::-1]
+        chain.extend(path[1:])
+
+
+def chain_paths(paths: list[list[Pixel]]) -> list[list[Pixel]]:
+    ends = paths_by_end(paths)
+    used: set[int] = set()
+    chains = []
+    for index in sorted(range(len(paths)), key=lambda index: -pixel_length(paths[index])):
+        if index in used:
+            continue
+        used.add(index)
+        chain = list(paths[index])
+        extend_chain(chain, paths, ends, used)
+        chain.reverse()
+        extend_chain(chain, paths, ends, used)
+        chains.append(chain)
+    return chains
 
 
 def point_line_distance(point: Point, start: Point, end: Point) -> float:

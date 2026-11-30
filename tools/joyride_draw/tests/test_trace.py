@@ -139,3 +139,51 @@ def test_thin_lines_keep_their_full_color(width):
     colors = sorted(color for color, _ in image_to_colored_strokes(image))
     assert color_close(colors[0], (0, 0, 0), tolerance=30)
     assert color_close(colors[1], (210, 20, 20), tolerance=30)
+
+
+@pytest.mark.parametrize("color", [(225, 195, 185), (240, 170, 200), (180, 180, 180)])
+def test_pale_lines_are_traced(color):
+    from tools.joyride_draw.trace import image_to_colored_strokes
+    image = blank()
+    ImageDraw.Draw(image).line([(50, 200), (350, 200)], fill=color, width=6)
+    colored = image_to_colored_strokes(image)
+    assert len(colored) == 1
+    assert color_close(colored[0][0], color, tolerance=30)
+
+
+def test_faint_noise_is_not_ink():
+    image = Image.new("RGB", (400, 400), (245, 245, 242))
+    assert image_to_strokes(image) == []
+
+
+def test_close_parallel_lines_stay_separate():
+    image = Image.new("RGB", (1024, 1024), "white")
+    draw = ImageDraw.Draw(image)
+    draw.line([(100, 500), (900, 500)], fill="black", width=4)
+    draw.line([(100, 514), (900, 514)], fill="black", width=4)
+    assert len(image_to_strokes(image)) == 2
+
+
+def test_small_details_inside_a_shape_survive():
+    image = Image.new("RGB", (1024, 1024), "white")
+    draw = ImageDraw.Draw(image)
+    draw.ellipse([200, 200, 800, 800], outline="black", width=5)
+    draw.ellipse([400, 420, 416, 436], fill="black")
+    draw.ellipse([600, 420, 616, 436], fill="black")
+    draw.arc([420, 520, 600, 640], start=20, end=160, fill="black", width=4)
+    strokes = image_to_strokes(image)
+    assert sum(1 for stroke in strokes if len(stroke) == 1) == 2
+    assert len(strokes) == 4
+
+
+def test_short_pieces_between_junctions_are_kept():
+    image = Image.new("RGB", (1024, 1024), "white")
+    draw = ImageDraw.Draw(image)
+    draw.line([(100, 600), (900, 600)], fill="black", width=4)
+    for offset in range(0, 41, 10):
+        draw.line([(500 + offset, 560), (500 + offset, 600)], fill="black", width=3)
+        draw.line([(500, 560 + offset), (540, 560 + offset)], fill="black", width=3)
+    strokes = image_to_strokes(image)
+    lattice_points = [point for stroke in strokes for point in stroke if 0 <= point[0] <= 10 and point[1] < 5]
+    assert len(lattice_points) >= 20
+    assert len(strokes) <= 10
