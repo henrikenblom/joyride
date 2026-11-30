@@ -98,3 +98,9 @@ DrawCommand parseDrawCommand(const char *line) {
     const DrawCommand command = {named->type, arguments[0], arguments[1], arguments[2], arguments[3]};
     return hasValidScreen(command) ? command : INVALID_COMMAND;
 }
+
+bool isIdentifyRequest(const char *line) {
+    char name[MAX_NAME_LENGTH + 1];
+    const char *rest = readName(skipSpaces(line), name);
+    return rest != nullptr && strcasecmp(name, "ID") == 0 && *skipSpaces(rest) == '\0';
+}

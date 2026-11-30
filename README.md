@@ -54,5 +54,6 @@ Commands are line-based and case-insensitive. Every line gets exactly one respon
 | `GO x y`  | Move to (x, y), drawing a line if the pen is down |
 | `DOT x y` | Draw a dot at (x, y) |
 | `END`     | Pen up and return to the start position |
+| `ID`      | Answers `joyride`, in every mode. The prompting tool uses this to find the joyride among serial ports. |
 
 After an abort, every command except `BEGIN` is answered with `aborted`. The pen is released automatically if no command arrives for 2 seconds.

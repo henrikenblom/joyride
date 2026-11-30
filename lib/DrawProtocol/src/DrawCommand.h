@@ -13,3 +13,5 @@ struct DrawCommand {
 };
 
 DrawCommand parseDrawCommand(const char *line);
+
+bool isIdentifyRequest(const char *line);

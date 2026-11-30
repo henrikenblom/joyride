@@ -31,6 +31,7 @@ constexpr uint8_t DRAW_SETTLE_TICKS = 5;
 constexpr unsigned long DRAW_IDLE_PEN_TIMEOUT_MILLIS = 2000;
 constexpr size_t SERIAL_LINE_MAX = 64;
 constexpr unsigned long SERIAL_BAUD_RATE = 115200;
+constexpr const char *DEVICE_ID = "joyride";
 constexpr unsigned long USB_REENUMERATION_DELAY_MILLIS = 500;
 constexpr uint16_t DOWN_MASK = 0b0000000000000100;
 constexpr uint16_t FIRE_MASK = 0b0000000000000010;
@@ -875,6 +876,10 @@ void wakeDisplay() {
 
 void handleSerial() {
     if (drawSession.isBusy() || !readSerialLine()) {
+        return;
+    }
+    if (isIdentifyRequest(serialLine)) {
+        SerialUSB.println(DEVICE_ID);
         return;
     }
     wakeDisplay();

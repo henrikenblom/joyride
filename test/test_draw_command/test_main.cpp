@@ -58,6 +58,14 @@ void test_rejects_garbage() {
     assertInvalid("PU 1");
 }
 
+void test_recognizes_identify_request() {
+    TEST_ASSERT_TRUE(isIdentifyRequest("ID"));
+    TEST_ASSERT_TRUE(isIdentifyRequest(" id \r"));
+    TEST_ASSERT_FALSE(isIdentifyRequest("IDX"));
+    TEST_ASSERT_FALSE(isIdentifyRequest("GO 1 2"));
+    TEST_ASSERT_FALSE(isIdentifyRequest(""));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_parses_bare_commands);
@@ -66,5 +74,6 @@ int main() {
     RUN_TEST(test_parses_dot);
     RUN_TEST(test_tolerates_whitespace);
     RUN_TEST(test_rejects_garbage);
+    RUN_TEST(test_recognizes_identify_request);
     return UNITY_END();
 }

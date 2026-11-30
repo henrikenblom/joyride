@@ -7,6 +7,9 @@ from serial.tools import list_ports
 
 RESPONSE_OK = "ok"
 RESPONSE_ABORTED = "aborted"
+IDENTIFY_REQUEST = b"ID\n"
+DEVICE_ID = b"joyride"
+PROBE_TIMEOUT_SECONDS = 1
 
 
 class StreamResult(Enum):
@@ -15,11 +18,36 @@ class StreamResult(Enum):
     ERROR = "error"
 
 
-def find_joyride_port() -> str | None:
-    for port in list_ports.comports():
-        if "usbmodem" in port.device:
-            return port.device
-    return None
+def usbmodem_ports() -> list[str]:
+    return [port.device for port in list_ports.comports() if "usbmodem" in port.device]
+
+
+def open_probe_port(name: str):
+    return serial.Serial(name, 115200, timeout=PROBE_TIMEOUT_SECONDS)
+
+
+def is_joyride(port) -> bool:
+    port.write(IDENTIFY_REQUEST)
+    return port.readline().strip() == DEVICE_ID
+
+
+def probe(name: str, open_probe: Callable[[str], object]) -> bool:
+    try:
+        port = open_probe(name)
+    except (serial.SerialException, OSError):
+        return False
+    try:
+        return is_joyride(port)
+    except (serial.SerialException, OSError):
+        return False
+    finally:
+        port.close()
+
+
+def find_joyride_port(candidates: list[str] | None = None,
+                      open_probe: Callable[[str], object] = open_probe_port) -> str | None:
+    names = usbmodem_ports() if candidates is None else candidates
+    return next((name for name in names if probe(name, open_probe)), None)
 
 
 class ReconnectingPort:
