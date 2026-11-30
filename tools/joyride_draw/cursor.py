@@ -59,9 +59,16 @@ def wait_for_click() -> ScreenPosition:
     return run_cursor_script(CLICK_SCRIPT)
 
 
+class CaptureError(Exception):
+    pass
+
+
 def capture_region(left: int, top: int, width: int, height: int) -> Image.Image:
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "region.png"
-        subprocess.run(["screencapture", "-x", "-R", f"{left},{top},{width},{height}", str(path)], check=True)
-        with Image.open(path) as image:
-            return image.convert("RGB")
+        try:
+            subprocess.run(["screencapture", "-x", "-R", f"{left},{top},{width},{height}", str(path)], check=True)
+            with Image.open(path) as image:
+                return image.convert("RGB")
+        except (subprocess.CalledProcessError, OSError) as capture_error:
+            raise CaptureError(str(capture_error)) from capture_error

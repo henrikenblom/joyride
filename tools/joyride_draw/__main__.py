@@ -10,7 +10,7 @@ from typing import Callable
 import serial
 
 from .calibration import CalibrationError, DrawingArea, area_from_corners, load_area, place_in_area, save_area
-from .cursor import CursorError, ScreenPosition, capture_region, locate_cursor, wait_for_click
+from .cursor import CaptureError, CursorError, ScreenPosition, capture_region, locate_cursor, wait_for_click
 from .drawing import MAX_POINTS, begin_command, stroke_commands
 from .keyboard import escape_listener
 from .link import ReconnectingPort, StreamResult, find_joyride_port, query_status, send_line, stream_commands
@@ -82,7 +82,10 @@ def handle_palette(session: Session) -> str:
         area = area_from_corners(top_left, bottom_right)
     except (CursorError, CalibrationError) as error:
         return str(error)
-    image = session.capture_region(area.left, area.top, area.width, area.height)
+    try:
+        image = session.capture_region(area.left, area.top, area.width, area.height)
+    except CaptureError:
+        return PALETTE_NOT_FOUND
     patches = detect_patches(image, area.left, area.top, area.width, area.height)
     if len(patches) < MIN_PALETTE_PATCHES:
         return PALETTE_NOT_FOUND

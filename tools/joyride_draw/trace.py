@@ -34,10 +34,22 @@ def ink_mask(pixels: np.ndarray) -> np.ndarray:
     return dilation(pixels.min(axis=2) < INK_THRESHOLD, disk(LINE_THICKENING))
 
 
-def median_color(pixels: np.ndarray, coordinates: list[Pixel]) -> Color:
-    rows = [row for row, _ in coordinates]
-    columns = [column for _, column in coordinates]
-    return tuple(int(value) for value in np.median(pixels[rows, columns], axis=0))
+class ColorSampler:
+    def __init__(self, original: np.ndarray, working_width: int):
+        self.original = original
+        self.scale = original.shape[1] / working_width
+        self.radius = math.ceil((LINE_THICKENING + 1) * self.scale)
+
+    def darkest_near(self, pixel: Pixel) -> np.ndarray:
+        row = int((pixel[0] + 0.5) * self.scale)
+        column = int((pixel[1] + 0.5) * self.scale)
+        window = self.original[max(0, row - self.radius):row + self.radius + 1,
+                               max(0, column - self.radius):column + self.radius + 1].reshape(-1, 3)
+        return window[window.astype(np.int32).sum(axis=1).argmin()]
+
+    def line_color(self, coordinates: list[Pixel]) -> Color:
+        samples = np.array([self.darkest_near(pixel) for pixel in coordinates])
+        return tuple(int(value) for value in np.median(samples, axis=0))
 
 
 def neighbors(pixel: Pixel, pixels: set[Pixel]) -> list[Pixel]:
@@ -114,7 +126,7 @@ def simplify_loop(points: list[Point], tolerance: float) -> list[Point]:
     return simplify(points[:middle + 1], tolerance)[:-1] + simplify(points[middle:], tolerance)
 
 
-def component_strokes(pixels: np.ndarray) -> list[ColoredStroke]:
+def component_strokes(pixels: np.ndarray, sampler: ColorSampler) -> list[ColoredStroke]:
     strokes = []
     labels = label(ink_mask(pixels), connectivity=2)
     for region in regionprops(labels):
@@ -123,12 +135,12 @@ def component_strokes(pixels: np.ndarray) -> list[ColoredStroke]:
         top, left, bottom, right = region.bbox
         if max(bottom - top, right - left) <= DOT_MAX_SIZE:
             row, column = region.centroid
-            strokes.append((median_color(pixels, [(round(row), round(column))]), [(column, row)]))
+            strokes.append((sampler.line_color([(round(row), round(column))]), [(column, row)]))
             continue
         skeleton = skeletonize(labels == region.label)
         for path in skeleton_paths(skeleton):
             points = [(float(column), float(row)) for row, column in path]
-            strokes.append((median_color(pixels, path), simplify_loop(points, SIMPLIFY_TOLERANCE)))
+            strokes.append((sampler.line_color(path), simplify_loop(points, SIMPLIFY_TOLERANCE)))
     return strokes
 
 
@@ -169,7 +181,9 @@ def order_strokes(strokes: list[Stroke]) -> list[Stroke]:
 
 
 def image_to_colored_strokes(image: Image.Image) -> list[ColoredStroke]:
-    strokes = component_strokes(working_pixels(image))
+    original = np.asarray(image.convert("RGB"))
+    pixels = working_pixels(image)
+    strokes = component_strokes(pixels, ColorSampler(original, pixels.shape[1]))
     if not strokes:
         return []
     return order_colored_strokes(to_grid(strokes))

@@ -1,5 +1,7 @@
 import math
 
+import pytest
+
 from PIL import Image, ImageDraw
 
 from tools.joyride_draw.trace import image_to_strokes, order_strokes, simplify
@@ -125,3 +127,15 @@ def test_black_drawing_traces_the_same_strokes_in_both_modes():
     draw.line([(50, 200), (350, 200)], fill="black", width=6)
     draw.ellipse([100, 50, 300, 150], outline="black", width=6)
     assert [stroke for _, stroke in image_to_colored_strokes(image)] == image_to_strokes(image)
+
+
+@pytest.mark.parametrize("width", [1, 2, 3])
+def test_thin_lines_keep_their_full_color(width):
+    from tools.joyride_draw.trace import image_to_colored_strokes
+    image = Image.new("RGB", (1024, 1024), "white")
+    draw = ImageDraw.Draw(image)
+    draw.line([(100, 300), (900, 300)], fill=(0, 0, 0), width=width)
+    draw.line([(100, 700), (900, 700)], fill=(210, 20, 20), width=width)
+    colors = sorted(color for color, _ in image_to_colored_strokes(image))
+    assert color_close(colors[0], (0, 0, 0), tolerance=30)
+    assert color_close(colors[1], (210, 20, 20), tolerance=30)

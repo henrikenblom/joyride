@@ -340,3 +340,16 @@ def test_abort_during_color_click():
     session, _ = make_session([COLORED_DRAWING], port=board)
     session.palette = [RED_PATCH, DARK_PATCH]
     assert handle_input("draw balloon", session) == "Aborted"
+
+
+def test_palette_reports_a_failed_screenshot_instead_of_crashing():
+    from tools.joyride_draw.cursor import CaptureError
+    session, _ = make_session()
+    session.wait_for_click = make_clicks(screen_point(0, 0), screen_point(100, 50))
+
+    def failing_capture(*area):
+        raise CaptureError("could not create image from rect")
+
+    session.capture_region = failing_capture
+    assert "Screen Recording" in handle_input("palette", session)
+    assert session.palette == []
