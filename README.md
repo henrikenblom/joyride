@@ -39,6 +39,8 @@ joyride> calibrate
 joyride> draw balloon
 ```
 
+After `draw <thing>`, the tool starts asking the LLM right away. If the joyride isn't in Draw mode, it asks you to switch. Then it asks you to press the **▶ (speed up)** button on the joyride. A play symbol is shown above it. This gives you time to click into the right window while the LLM is thinking. Press Esc in the tool or the abort button on the joyride to cancel.
+
 `size <width> <height>` sets the maximum drawing size in screen points (default 400 × 400 when not calibrated).
 
 `calibrate` asks you to click the top-left and then the bottom-right corner of the drawing area (e.g. the skribbl canvas). After that, drawings are centered in that area and scaled to fit it, with a small margin, and the cursor position no longer matters. `size` still caps the drawing if it's smaller than the area. The calibration is saved in `~/.config/joyride/calibration.json` and reused the next time you start the tool; run `calibrate` again to change it. After `draw <thing>`, place the cursor where the center of the drawing should be while the LLM is thinking. The drawing starts as soon as the answer arrives.
@@ -54,6 +56,9 @@ Commands are line-based and case-insensitive. Every line gets exactly one respon
 | `GO x y`  | Move to (x, y), drawing a line if the pen is down |
 | `DOT x y` | Draw a dot at (x, y) |
 | `END`     | Pen up and return to the start position |
+| `ARM`     | Wait for the ▶ button. The status becomes `ready`, then `started` once ▶ is pressed. Clears an abort. |
+| `DISARM`  | Stop waiting for ▶ |
+| `STATUS`  | Answers `<mode> <state>`, e.g. `draw ready`, in every mode. States: idle, ready, started, drawing, aborted. |
 | `ID`      | Answers `joyride`, in every mode. The prompting tool uses this to find the joyride among serial ports. |
 
 After an abort, every command except `BEGIN` is answered with `aborted`. The pen is released automatically if no command arrives for 2 seconds.

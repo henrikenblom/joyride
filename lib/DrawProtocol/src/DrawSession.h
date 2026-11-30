@@ -12,7 +12,7 @@ public:
     virtual void respond(const char *response) = 0;
 };
 
-enum class DrawState { IDLE, DRAWING, ABORTED };
+enum class DrawState { IDLE, READY, STARTED, DRAWING, ABORTED };
 
 class DrawSession {
 public:
@@ -21,6 +21,7 @@ public:
     void submitLine(const char *line, unsigned long nowMillis);
     void tick(unsigned long nowMillis);
     void abort();
+    void start();
     void reset();
     DrawState state() const;
 
@@ -43,6 +44,8 @@ private:
     void setPen(bool down);
     void clearWork();
     void releaseIdlePen(unsigned long nowMillis);
+    void setArmed(bool isArmed);
+    bool isStartCommand(DrawCommandType type) const;
     void startDrawing(const DrawCommand &command);
     void moveCursorBy(int8_t deltaX, int8_t deltaY);
 
@@ -57,6 +60,8 @@ private:
     uint8_t nextAction = 0;
     bool busy = false;
     bool aborted = false;
+    bool armed = false;
+    bool started = false;
     bool penDown = false;
     int16_t positionX = 0;
     int16_t positionY = 0;

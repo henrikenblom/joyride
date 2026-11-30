@@ -78,6 +78,13 @@ def send_line(port, line: str) -> str:
     return port.readline().decode(errors="replace").strip()
 
 
+def query_status(port) -> tuple[str, str]:
+    parts = send_line(port, "STATUS").split()
+    if len(parts) != 2:
+        return "", ""
+    return parts[0], parts[1]
+
+
 def stream_commands(port, commands: list[str]) -> tuple[StreamResult, str]:
     for command in commands:
         response = send_line(port, command)

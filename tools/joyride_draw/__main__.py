@@ -1,6 +1,8 @@
 import argparse
 import re
 import sys
+import time
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Callable, Iterator
 
@@ -9,12 +11,18 @@ import serial
 from .calibration import CalibrationError, DrawingArea, area_from_corners, load_area, place_in_area, save_area
 from .cursor import CursorError, ScreenPosition, locate_cursor, wait_for_click
 from .drawing import MAX_POINTS, begin_command, stroke_commands, strokes_from_chunks
-from .link import ReconnectingPort, StreamResult, find_joyride_port, stream_commands
+from .keyboard import escape_listener
+from .link import ReconnectingPort, StreamResult, find_joyride_port, query_status, send_line, stream_commands
 from .llm import build_drawing_prompt, stream_llm
 
 DEFAULT_SIZE = 400
 SERIAL_TIMEOUT_SECONDS = 30
 LLM_ATTEMPTS = 2
+STATUS_POLL_SECONDS = 0.2
+DRAW_MODE_PROMPT = "Switch the joyride to Draw mode... (Esc to cancel)"
+PLAY_PROMPT = "Press ▶ on the joyride to start drawing... (Esc to cancel)"
+CANCELLED = "Cancelled"
+ABORTED = "Aborted"
 USAGE = "Commands: 'draw <thing>', 'size <width> <height>', 'calibrate', 'quit'"
 COMMAND_PATTERN = re.compile(r"^(?P<command>[A-Za-z]+)\s*:?\s*(?P<argument>.*)$")
 QUIT_WORDS = {"quit", "exit"}
@@ -28,6 +36,8 @@ class Session:
     locate_cursor: Callable[[], ScreenPosition] = locate_cursor
     wait_for_click: Callable[[], ScreenPosition] = wait_for_click
     save_area: Callable[[DrawingArea], None] = save_area
+    sleep: Callable[[float], None] = time.sleep
+    listen_for_escape: Callable[[], AbstractContextManager[Callable[[], bool]]] = escape_listener
     size: tuple[int, int] | None = None
     area: DrawingArea | None = None
 
@@ -100,9 +110,51 @@ def draw_strokes(strokes, session: Session) -> tuple[StreamResult, str, int]:
     return result, message, drawn_strokes
 
 
-def stream_drawing(prompt: str, session: Session) -> tuple[StreamResult, str, int]:
+class Announcer:
+    def __init__(self):
+        self.last_message = None
+
+    def announce(self, message: str) -> None:
+        if message != self.last_message:
+            print(message)
+            self.last_message = message
+
+
+def wait_for_play(session: Session, escape_pressed: Callable[[], bool]) -> str | None:
+    announcer = Announcer()
+    armed = False
+    while not escape_pressed():
+        mode, state = query_status(session.port)
+        if mode != "draw":
+            armed = False
+            announcer.announce(DRAW_MODE_PROMPT)
+        elif not armed or state == "idle":
+            send_line(session.port, "ARM")
+            armed = True
+            announcer.announce(PLAY_PROMPT)
+        elif state == "started":
+            return None
+        elif state == "aborted":
+            return ABORTED
+        session.sleep(STATUS_POLL_SECONDS)
+    if armed:
+        send_line(session.port, "DISARM")
+    return CANCELLED
+
+
+def wait_then_draw(chunks, session: Session) -> tuple[StreamResult, str, int] | str:
+    with session.listen_for_escape() as escape_pressed:
+        stop_reason = wait_for_play(session, escape_pressed)
+    if stop_reason is not None:
+        return stop_reason
+    return draw_strokes(strokes_from_chunks(chunks), session)
+
+
+def draw_attempt(prompt: str, session: Session, first_attempt: bool) -> tuple[StreamResult, str, int] | str:
     chunks = session.stream_llm(prompt)
     try:
+        if first_attempt:
+            return wait_then_draw(chunks, session)
         return draw_strokes(strokes_from_chunks(chunks), session)
     finally:
         close_stream(chunks)
@@ -110,18 +162,21 @@ def stream_drawing(prompt: str, session: Session) -> tuple[StreamResult, str, in
 
 def handle_draw(subject: str, session: Session) -> str:
     if not subject:
-        return "Usage: draw: <thing>"
+        return "Usage: draw <thing>"
     print(f"Drawing {subject}...{placement_hint(session)}")
     prompt = build_drawing_prompt(subject)
-    for _ in range(LLM_ATTEMPTS):
+    for attempt in range(LLM_ATTEMPTS):
         try:
-            result, message, strokes = stream_drawing(prompt, session)
+            outcome = draw_attempt(prompt, session, first_attempt=attempt == 0)
         except FileNotFoundError as llm_error:
             return f"The claude CLI failed: {llm_error}"
         except CursorError as cursor_error:
             return str(cursor_error)
         except (serial.SerialException, OSError) as connection_error:
             return f"Lost the connection to the joyride ({connection_error}). Is it plugged in?"
+        if isinstance(outcome, str):
+            return outcome
+        result, message, strokes = outcome
         if strokes or result != StreamResult.DONE:
             return STREAM_MESSAGES.get(result, f"Error: {message}")
     return "Couldn't get a usable drawing from the LLM"

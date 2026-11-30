@@ -20,6 +20,8 @@ void test_parses_bare_commands() {
     assertCommand("pu", DrawCommandType::PEN_UP, 0, 0);
     assertCommand("Pd", DrawCommandType::PEN_DOWN, 0, 0);
     assertCommand("END", DrawCommandType::END, 0, 0);
+    assertCommand("arm", DrawCommandType::ARM, 0, 0);
+    assertCommand("DISARM", DrawCommandType::DISARM, 0, 0);
 }
 
 void test_parses_begin_with_origin_and_screen() {
@@ -58,12 +60,14 @@ void test_rejects_garbage() {
     assertInvalid("PU 1");
 }
 
-void test_recognizes_identify_request() {
-    TEST_ASSERT_TRUE(isIdentifyRequest("ID"));
-    TEST_ASSERT_TRUE(isIdentifyRequest(" id \r"));
-    TEST_ASSERT_FALSE(isIdentifyRequest("IDX"));
-    TEST_ASSERT_FALSE(isIdentifyRequest("GO 1 2"));
-    TEST_ASSERT_FALSE(isIdentifyRequest(""));
+void test_recognizes_queries() {
+    TEST_ASSERT_TRUE(isQuery("ID", "ID"));
+    TEST_ASSERT_TRUE(isQuery(" id \r", "ID"));
+    TEST_ASSERT_TRUE(isQuery("status", "STATUS"));
+    TEST_ASSERT_FALSE(isQuery("IDX", "ID"));
+    TEST_ASSERT_FALSE(isQuery("ID 1", "ID"));
+    TEST_ASSERT_FALSE(isQuery("GO 1 2", "ID"));
+    TEST_ASSERT_FALSE(isQuery("", "ID"));
 }
 
 int main() {
@@ -74,6 +78,6 @@ int main() {
     RUN_TEST(test_parses_dot);
     RUN_TEST(test_tolerates_whitespace);
     RUN_TEST(test_rejects_garbage);
-    RUN_TEST(test_recognizes_identify_request);
+    RUN_TEST(test_recognizes_queries);
     return UNITY_END();
 }

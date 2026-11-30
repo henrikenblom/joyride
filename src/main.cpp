@@ -225,6 +225,8 @@ void drawFireButton(const int16_t centerX,
 
 const char *getDrawStateText() {
     switch (drawSession.state()) {
+        case DrawState::READY: return "Ready";
+        case DrawState::STARTED: return "Starting";
         case DrawState::DRAWING: return "Drawing";
         case DrawState::ABORTED: return "Aborted";
         default: return "Idle";
@@ -321,11 +323,24 @@ void drawAbortSymbol() {
     display.fillRect(symbolX, symbolY, symbolSize, symbolSize, SSD1306_WHITE);
 }
 
+void drawPlaySymbol() {
+    constexpr int16_t symbolSize = 6;
+    constexpr int16_t symbolLeft = SCREEN_WIDTH - symbolSize;
+    constexpr int16_t symbolTop = SCREEN_HEIGHT - symbolSize;
+    display.fillTriangle(symbolLeft, symbolTop,
+                         symbolLeft, SCREEN_HEIGHT - 1,
+                         SCREEN_WIDTH - 1, symbolTop + symbolSize / 2,
+                         SSD1306_WHITE);
+}
+
 void displayDrawStatus() {
     display.print("Stat: ");
     display.println(getDrawStateText());
     if (drawSession.state() == DrawState::DRAWING) {
         drawAbortSymbol();
+    }
+    if (drawSession.state() == DrawState::READY) {
+        drawPlaySymbol();
     }
 }
 
@@ -458,9 +473,15 @@ void handleMouseSpeedButtons() {
     }
 }
 
-void handleDrawAbortButton() {
-    if (currentMode == DRAW && wasJustPressed(SPEED_DOWN_MASK)) {
+void handleDrawButtons() {
+    if (currentMode != DRAW) {
+        return;
+    }
+    if (wasJustPressed(SPEED_DOWN_MASK)) {
         drawSession.abort();
+    }
+    if (wasJustPressed(SPEED_UP_MASK)) {
+        drawSession.start();
     }
 }
 
@@ -709,7 +730,7 @@ void processInput(const uint16_t hardwareInput) {
 
     handleModeSwitch();
     handleMouseSpeedButtons();
-    handleDrawAbortButton();
+    handleDrawButtons();
     handleSwitch3();
     handleUpDoubleTap();
     handleDownDoubleTap();
@@ -865,6 +886,33 @@ bool readSerialLine() {
     return false;
 }
 
+const char *getModeId() {
+    switch (currentMode) {
+        case KEYBOARD: return "keyboard";
+        case GAMEPAD: return "gamepad";
+        case BOOT_KEYBOARD: return "bootkb";
+        case MOUSE: return "mouse";
+        case DRAW: return "draw";
+        default: return "unknown";
+    }
+}
+
+const char *getDrawStateId() {
+    switch (drawSession.state()) {
+        case DrawState::READY: return "ready";
+        case DrawState::STARTED: return "started";
+        case DrawState::DRAWING: return "drawing";
+        case DrawState::ABORTED: return "aborted";
+        default: return "idle";
+    }
+}
+
+void reportStatus() {
+    SerialUSB.print(getModeId());
+    SerialUSB.print(" ");
+    SerialUSB.println(getDrawStateId());
+}
+
 void wakeDisplay() {
     const bool displayWasOff = displayOff;
     lastInputActivityTime = millis();
@@ -878,8 +926,12 @@ void handleSerial() {
     if (drawSession.isBusy() || !readSerialLine()) {
         return;
     }
-    if (isIdentifyRequest(serialLine)) {
+    if (isQuery(serialLine, "ID")) {
         SerialUSB.println(DEVICE_ID);
+        return;
+    }
+    if (isQuery(serialLine, "STATUS")) {
+        reportStatus();
         return;
     }
     wakeDisplay();

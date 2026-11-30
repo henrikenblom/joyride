@@ -25,13 +25,19 @@ DrawState DrawSession::state() const {
     if (busy || penDown) {
         return DrawState::DRAWING;
     }
+    if (started) {
+        return DrawState::STARTED;
+    }
+    if (armed) {
+        return DrawState::READY;
+    }
     return DrawState::IDLE;
 }
 
 void DrawSession::submitLine(const char *line, const unsigned long nowMillis) {
     lastActivityMillis = nowMillis;
     const DrawCommand command = parseDrawCommand(line);
-    if (aborted && command.type != DrawCommandType::BEGIN) {
+    if (aborted && !isStartCommand(command.type)) {
         output.respond(RESPONSE_ABORTED);
         return;
     }
@@ -39,7 +45,28 @@ void DrawSession::submitLine(const char *line, const unsigned long nowMillis) {
         output.respond(RESPONSE_BAD_COMMAND);
         return;
     }
+    if (command.type == DrawCommandType::ARM || command.type == DrawCommandType::DISARM) {
+        aborted = false;
+        setArmed(command.type == DrawCommandType::ARM);
+        output.respond(RESPONSE_OK);
+        return;
+    }
     execute(command);
+}
+
+bool DrawSession::isStartCommand(const DrawCommandType type) const {
+    return type == DrawCommandType::BEGIN || type == DrawCommandType::ARM;
+}
+
+void DrawSession::setArmed(const bool isArmed) {
+    armed = isArmed;
+    started = false;
+}
+
+void DrawSession::start() {
+    if (armed) {
+        started = true;
+    }
 }
 
 void DrawSession::execute(const DrawCommand &command) {
@@ -79,6 +106,7 @@ void DrawSession::execute(const DrawCommand &command) {
 
 void DrawSession::startDrawing(const DrawCommand &command) {
     aborted = false;
+    setArmed(false);
     originX = command.x;
     originY = command.y;
     screenWidth = command.width;
@@ -160,12 +188,14 @@ void DrawSession::abort() {
     }
     clearWork();
     setPen(false);
+    setArmed(false);
     aborted = true;
 }
 
 void DrawSession::reset() {
     clearWork();
     setPen(false);
+    setArmed(false);
     aborted = false;
 }
 

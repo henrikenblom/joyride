@@ -49,6 +49,20 @@ def test_stream_llm_runs_fast_cli_with_streaming(monkeypatch):
     assert json.loads(command[command.index("--settings") + 1]) == {"disableAllHooks": True}
 
 
+def test_stream_llm_starts_cli_before_first_read(monkeypatch):
+    FakeProcess.command = None
+    monkeypatch.setattr(llm.subprocess, "Popen", FakeProcess)
+    llm.stream_llm("draw a cat")
+    assert FakeProcess.command is not None
+
+
+def test_stream_llm_kills_cli_when_closed_before_reading(monkeypatch):
+    monkeypatch.setattr(llm.subprocess, "Popen", FakeProcess)
+    stream = llm.stream_llm("draw a cat")
+    stream.close()
+    assert FakeProcess.killed
+
+
 def test_stream_llm_kills_cli_when_closed_early(monkeypatch):
     monkeypatch.setattr(llm.subprocess, "Popen", FakeProcess)
     stream = llm.stream_llm("draw a cat")

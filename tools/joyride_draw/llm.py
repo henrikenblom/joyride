@@ -54,7 +54,24 @@ def text_deltas(lines: Iterable[str]) -> Iterator[str]:
             yield text
 
 
-def stream_llm(prompt: str) -> Iterator[str]:
+class LlmStream:
+    def __init__(self, process: subprocess.Popen):
+        self.process = process
+        self.deltas = text_deltas(process.stdout)
+
+    def __iter__(self) -> Iterator[str]:
+        return self
+
+    def __next__(self) -> str:
+        return next(self.deltas)
+
+    def close(self) -> None:
+        if self.process.poll() is None:
+            self.process.kill()
+        self.process.wait()
+
+
+def stream_llm(prompt: str) -> LlmStream:
     process = subprocess.Popen(
         ["claude", "-p", prompt, *FAST_CLI_OPTIONS],
         stdin=subprocess.DEVNULL,
@@ -62,9 +79,4 @@ def stream_llm(prompt: str) -> Iterator[str]:
         stderr=subprocess.DEVNULL,
         text=True,
     )
-    try:
-        yield from text_deltas(process.stdout)
-    finally:
-        if process.poll() is None:
-            process.kill()
-        process.wait()
+    return LlmStream(process)

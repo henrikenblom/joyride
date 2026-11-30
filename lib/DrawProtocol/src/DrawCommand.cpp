@@ -22,6 +22,8 @@ constexpr NamedCommand NAMED_COMMANDS[] = {
     {"GO", DrawCommandType::GO, 2},
     {"DOT", DrawCommandType::DOT, 2},
     {"END", DrawCommandType::END, 0},
+    {"ARM", DrawCommandType::ARM, 0},
+    {"DISARM", DrawCommandType::DISARM, 0},
 };
 
 constexpr uint8_t MAX_ARGUMENTS = 4;
@@ -99,8 +101,8 @@ DrawCommand parseDrawCommand(const char *line) {
     return hasValidScreen(command) ? command : INVALID_COMMAND;
 }
 
-bool isIdentifyRequest(const char *line) {
-    char name[MAX_NAME_LENGTH + 1];
-    const char *rest = readName(skipSpaces(line), name);
-    return rest != nullptr && strcasecmp(name, "ID") == 0 && *skipSpaces(rest) == '\0';
+bool isQuery(const char *line, const char *name) {
+    char lineName[MAX_NAME_LENGTH + 1];
+    const char *rest = readName(skipSpaces(line), lineName);
+    return rest != nullptr && strcasecmp(lineName, name) == 0 && *skipSpaces(rest) == '\0';
 }

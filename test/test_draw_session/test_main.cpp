@@ -229,6 +229,58 @@ void test_state_is_drawing_while_busy() {
     TEST_ASSERT_EQUAL(static_cast<int>(DrawState::DRAWING), static_cast<int>(session->state()));
 }
 
+void assertState(const DrawState expected) {
+    TEST_ASSERT_EQUAL(static_cast<int>(expected), static_cast<int>(session->state()));
+}
+
+void test_arm_waits_for_start() {
+    submit("ARM");
+    TEST_ASSERT_EQUAL_STRING("ok", output->lastResponse);
+    assertState(DrawState::READY);
+    session->start();
+    assertState(DrawState::STARTED);
+}
+
+void test_start_is_ignored_unless_armed() {
+    session->start();
+    assertState(DrawState::IDLE);
+}
+
+void test_begin_clears_started() {
+    submit("ARM");
+    session->start();
+    submitAndRun(BEGIN_LINE);
+    assertState(DrawState::IDLE);
+}
+
+void test_disarm_returns_to_idle() {
+    submit("ARM");
+    submit("DISARM");
+    TEST_ASSERT_EQUAL_STRING("ok", output->lastResponse);
+    assertState(DrawState::IDLE);
+    session->start();
+    assertState(DrawState::IDLE);
+}
+
+void test_abort_while_ready_aborts() {
+    submit("ARM");
+    session->abort();
+    assertState(DrawState::ABORTED);
+}
+
+void test_arm_clears_previous_abort() {
+    session->abort();
+    submit("ARM");
+    TEST_ASSERT_EQUAL_STRING("ok", output->lastResponse);
+    assertState(DrawState::READY);
+}
+
+void test_reset_disarms() {
+    submit("ARM");
+    session->reset();
+    assertState(DrawState::IDLE);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_begin_responds_ok);
@@ -245,6 +297,13 @@ int main() {
     RUN_TEST(test_long_go_keeps_pen_down_after_finishing);
     RUN_TEST(test_go_settles_at_target_before_ok);
     RUN_TEST(test_reset_releases_pen);
+    RUN_TEST(test_arm_waits_for_start);
+    RUN_TEST(test_start_is_ignored_unless_armed);
+    RUN_TEST(test_begin_clears_started);
+    RUN_TEST(test_disarm_returns_to_idle);
+    RUN_TEST(test_abort_while_ready_aborts);
+    RUN_TEST(test_arm_clears_previous_abort);
+    RUN_TEST(test_reset_disarms);
     RUN_TEST(test_state_is_drawing_while_busy);
     return UNITY_END();
 }

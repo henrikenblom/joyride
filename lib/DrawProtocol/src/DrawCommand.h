@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-enum class DrawCommandType { BEGIN, PEN_UP, PEN_DOWN, GO, DOT, END, INVALID };
+enum class DrawCommandType { BEGIN, PEN_UP, PEN_DOWN, GO, DOT, END, ARM, DISARM, INVALID };
 
 struct DrawCommand {
     DrawCommandType type;
@@ -14,4 +14,4 @@ struct DrawCommand {
 
 DrawCommand parseDrawCommand(const char *line);
 
-bool isIdentifyRequest(const char *line);
+bool isQuery(const char *line, const char *name);
