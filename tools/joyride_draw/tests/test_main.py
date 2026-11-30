@@ -2,21 +2,20 @@ import json
 
 from tools.joyride_draw.__main__ import Session, handle_input
 from tools.joyride_draw.cursor import CursorError, ScreenPosition
-from tools.joyride_draw.llm import build_drawing_prompt
 from tools.joyride_draw.tests.test_link import FakePort
 
-VALID_DRAWING = json.dumps({"strokes": [[[-100, 0], [100, 0]]]})
+VALID_DRAWING = ["-100,0 1", "00,0\n"]
 
 
 def make_session(llm_answers, port=None):
     answers = list(llm_answers)
     prompts = []
 
-    def fake_llm(prompt):
+    def fake_stream(prompt):
         prompts.append(prompt)
-        return answers.pop(0)
+        return iter(answers.pop(0))
 
-    session = Session(ask_llm=fake_llm, port=port or FakePort([b"ok\n"] * 20),
+    session = Session(stream_llm=fake_stream, port=port or FakePort([b"ok\n"] * 20),
                       locate_cursor=lambda: ScreenPosition(x=100, y=200, width=3440, height=1440))
     return session, prompts
 
@@ -34,16 +33,31 @@ def test_size_command_rejects_bad_input():
     assert session.size is None
 
 
-def test_draw_retries_once_on_bad_json():
-    session, prompts = make_session(["nope", VALID_DRAWING])
+def test_draw_streams_strokes_between_begin_and_end():
+    session, _ = make_session([VALID_DRAWING])
+    assert handle_input("draw: balloon", session) == "Done"
+    assert session.port.written == [
+        b"BEGIN 100 200 3440 1440\n", b"PU\n", b"GO -200 0\n", b"PD\n", b"GO 200 0\n", b"PU\n", b"END\n",
+    ]
+
+
+def test_draw_stops_at_point_limit():
+    session, _ = make_session([["0,0 1,1\n"] * 300], port=FakePort([b"ok\n"] * 2000))
+    handle_input("draw: balloon", session)
+    gos = [line for line in session.port.written if line.startswith(b"GO")]
+    assert len(gos) == 400
+
+
+def test_draw_retries_once_without_strokes():
+    session, prompts = make_session([["nope"], VALID_DRAWING])
     message = handle_input("draw: balloon", session)
     assert len(prompts) == 2
     assert message == "Done"
     assert session.port.written[0] == b"BEGIN 100 200 3440 1440\n"
 
 
-def test_draw_gives_up_after_second_bad_json():
-    session, prompts = make_session(["nope", "still nope"])
+def test_draw_gives_up_after_second_empty_answer():
+    session, prompts = make_session([["nope"], ["still nope"]])
     message = handle_input("draw: balloon", session)
     assert len(prompts) == 2
     assert "drawing" in message.lower()
@@ -113,7 +127,7 @@ def test_draw_uses_calibrated_area_instead_of_cursor():
     session.locate_cursor = cursor_must_not_be_read
     assert handle_input("draw: balloon", session) == "Done"
     assert session.port.written[0] == b"BEGIN 600 350 3440 1440\n"
-    assert b"GO -450 0\n" in session.port.written
+    assert b"GO -225 0\n" in session.port.written
 
 
 def test_quit_returns_none():
@@ -126,9 +140,3 @@ def test_unknown_input_explains_usage():
     message = handle_input("hello", session)
     assert "draw:" in message
     assert "calibrate" in message
-
-
-def test_build_prompt_mentions_subject_grid_and_limit():
-    prompt = build_drawing_prompt("airhockey")
-    for expected in ["airhockey", "-100", "100", "400", "detail", "curve"]:
-        assert expected in prompt

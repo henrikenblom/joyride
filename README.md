@@ -26,7 +26,7 @@ In Draw mode the joyride draws by itself. It takes over the mouse and executes d
 
 #### Prompting tool
 
-The prompting tool asks an LLM (through the `claude` CLI) for a line drawing and streams it to the joyride:
+The prompting tool asks an LLM (through the `claude` CLI) for a line drawing. It draws each stroke as soon as the LLM has written it, so drawing starts a few seconds after you ask:
 
 ```
 python3 -m venv .venv

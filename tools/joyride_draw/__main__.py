@@ -1,14 +1,13 @@
 import argparse
-import subprocess
 import sys
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Iterator
 
 from .calibration import CalibrationError, DrawingArea, area_from_corners, place_in_area
 from .cursor import CursorError, ScreenPosition, locate_cursor, wait_for_click
-from .drawing import DrawingFormatError, parse_drawing, scale_drawing, to_commands
+from .drawing import MAX_POINTS, begin_command, stroke_commands, strokes_from_chunks
 from .link import StreamResult, find_joyride_port, stream_commands
-from .llm import ask_llm, build_drawing_prompt
+from .llm import build_drawing_prompt, stream_llm
 
 DEFAULT_SIZE = 400
 SERIAL_TIMEOUT_SECONDS = 30
@@ -21,7 +20,7 @@ STREAM_MESSAGES = {StreamResult.DONE: "Done", StreamResult.ABORTED: "Aborted"}
 @dataclass
 class Session:
     port: object
-    ask_llm: Callable[[str], str] = ask_llm
+    stream_llm: Callable[[str], Iterator[str]] = stream_llm
     locate_cursor: Callable[[], ScreenPosition] = locate_cursor
     wait_for_click: Callable[[], ScreenPosition] = wait_for_click
     size: tuple[int, int] | None = None
@@ -59,41 +58,65 @@ def place_drawing(session: Session) -> tuple[ScreenPosition, int, int]:
     return session.locate_cursor(), width, height
 
 
-def request_drawing(subject: str, session: Session):
-    prompt = build_drawing_prompt(subject)
-    last_error = None
-    for _ in range(LLM_ATTEMPTS):
-        try:
-            return parse_drawing(session.ask_llm(prompt)), None
-        except DrawingFormatError as error:
-            last_error = error
-    return None, f"Couldn't get a usable drawing from the LLM: {last_error}"
-
-
 def placement_hint(session: Session) -> str:
     if session.area is not None:
         return ""
     return " place the cursor at the center of the drawing"
 
 
+def close_stream(chunks) -> None:
+    close = getattr(chunks, "close", None)
+    if close is not None:
+        close()
+
+
+def draw_strokes(strokes, session: Session) -> tuple[StreamResult, str, int]:
+    drawn_points = 0
+    drawn_strokes = 0
+    placement = None
+    for stroke in strokes:
+        if drawn_points + len(stroke) > MAX_POINTS:
+            break
+        if placement is None:
+            placement = place_drawing(session)
+            result, message = stream_commands(session.port, [begin_command(placement[0])])
+            if result != StreamResult.DONE:
+                return result, message, drawn_strokes
+        _, width, height = placement
+        result, message = stream_commands(session.port, stroke_commands(stroke, width, height))
+        if result != StreamResult.DONE:
+            return result, message, drawn_strokes
+        drawn_points += len(stroke)
+        drawn_strokes += 1
+    if placement is None:
+        return StreamResult.DONE, "", 0
+    result, message = stream_commands(session.port, ["END"])
+    return result, message, drawn_strokes
+
+
+def stream_drawing(prompt: str, session: Session) -> tuple[StreamResult, str, int]:
+    chunks = session.stream_llm(prompt)
+    try:
+        return draw_strokes(strokes_from_chunks(chunks), session)
+    finally:
+        close_stream(chunks)
+
+
 def handle_draw(subject: str, session: Session) -> str:
     if not subject:
         return "Usage: draw: <thing>"
-    print(f"Asking the LLM for {subject}...{placement_hint(session)}")
-    try:
-        drawing, error = request_drawing(subject, session)
-    except (subprocess.CalledProcessError, FileNotFoundError) as llm_error:
-        return f"The claude CLI failed: {llm_error}"
-    if error:
-        return error
-    try:
-        origin, width, height = place_drawing(session)
-    except CursorError as cursor_error:
-        return str(cursor_error)
-    commands = to_commands(scale_drawing(drawing, width, height), origin)
-    print(f"Drawing {subject}...")
-    result, message = stream_commands(session.port, commands)
-    return STREAM_MESSAGES.get(result, f"Error: {message}")
+    print(f"Drawing {subject}...{placement_hint(session)}")
+    prompt = build_drawing_prompt(subject)
+    for _ in range(LLM_ATTEMPTS):
+        try:
+            result, message, strokes = stream_drawing(prompt, session)
+        except FileNotFoundError as llm_error:
+            return f"The claude CLI failed: {llm_error}"
+        except CursorError as cursor_error:
+            return str(cursor_error)
+        if strokes or result != StreamResult.DONE:
+            return STREAM_MESSAGES.get(result, f"Error: {message}")
+    return "Couldn't get a usable drawing from the LLM"
 
 
 def handle_input(line: str, session: Session) -> str | None:

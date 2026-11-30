@@ -1,20 +1,63 @@
-import subprocess
+import json
 
 from tools.joyride_draw import llm
 
 
-def test_ask_llm_runs_claude_without_tools_or_mcp_servers(monkeypatch):
-    calls = []
+def event(text):
+    return json.dumps({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}}})
 
-    def fake_run(command, **kwargs):
-        calls.append(command)
-        return subprocess.CompletedProcess(command, 0, stdout="answer", stderr="")
 
-    monkeypatch.setattr(llm.subprocess, "run", fake_run)
-    assert llm.ask_llm("draw a cat") == "answer"
-    command = calls[0]
+def test_text_deltas_extracts_streamed_text():
+    lines = [
+        json.dumps({"type": "system", "subtype": "init"}),
+        event("1,2 "),
+        "not json",
+        json.dumps({"type": "stream_event", "event": {"type": "message_stop"}}),
+        event("3,4\n"),
+        json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "1,2 3,4\n"}]}}),
+    ]
+    assert list(llm.text_deltas(lines)) == ["1,2 ", "3,4\n"]
+
+
+class FakeProcess:
+    def __init__(self, command, **kwargs):
+        FakeProcess.command = command
+        FakeProcess.kwargs = kwargs
+        FakeProcess.killed = False
+        self.stdout = iter([event("1,1 2,2\n"), event("3,3 4,4\n")])
+
+    def poll(self):
+        return None
+
+    def kill(self):
+        FakeProcess.killed = True
+
+    def wait(self):
+        return 0
+
+
+def test_stream_llm_runs_fast_cli_with_streaming(monkeypatch):
+    monkeypatch.setattr(llm.subprocess, "Popen", FakeProcess)
+    assert list(llm.stream_llm("draw a cat")) == ["1,1 2,2\n", "3,3 4,4\n"]
+    command = FakeProcess.command
     assert command[:3] == ["claude", "-p", "draw a cat"]
     assert command[command.index("--tools") + 1] == ""
-    assert "--strict-mcp-config" in command
-    assert "--no-session-persistence" in command
-    assert "--system-prompt" in command
+    assert command[command.index("--output-format") + 1] == "stream-json"
+    for flag in ["--strict-mcp-config", "--no-session-persistence", "--system-prompt", "--verbose", "--include-partial-messages"]:
+        assert flag in command
+    assert FakeProcess.kwargs["stdin"] == llm.subprocess.DEVNULL
+    assert json.loads(command[command.index("--settings") + 1]) == {"disableAllHooks": True}
+
+
+def test_stream_llm_kills_cli_when_closed_early(monkeypatch):
+    monkeypatch.setattr(llm.subprocess, "Popen", FakeProcess)
+    stream = llm.stream_llm("draw a cat")
+    next(stream)
+    stream.close()
+    assert FakeProcess.killed
+
+
+def test_build_prompt_describes_compact_format():
+    prompt = llm.build_drawing_prompt("airhockey")
+    for expected in ["airhockey", "-100", "100", "400", "detail", "curve", "x,y x,y"]:
+        assert expected in prompt
