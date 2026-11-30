@@ -13,6 +13,10 @@ MIN_PATCH_PIXELS = 30
 MIN_FILL_RATIO = 0.8
 MAX_ASPECT_RATIO = 3.0
 WHITE_LIGHTNESS = 92.0
+WHITE_CHROMA = 12.0
+COLORFUL_CHROMA = 18.0
+LIGHTNESS_WEIGHT = 0.5
+HUE_LIGHTNESS_WEIGHT = 0.6
 SAME_POSITION_POINTS = 3
 CELL_SAMPLE_FRACTION = 0.2
 UNIFORM_COLOR_SPREAD = 10.0
@@ -119,12 +123,41 @@ def lightness(color: Color) -> float:
     return float(lab(color)[0])
 
 
+def chroma(lab_color: np.ndarray) -> float:
+    return float(np.hypot(lab_color[1], lab_color[2]))
+
+
+def is_white(lab_color: np.ndarray) -> bool:
+    return lab_color[0] > WHITE_LIGHTNESS and chroma(lab_color) < WHITE_CHROMA
+
+
+def is_colorful(lab_color: np.ndarray) -> bool:
+    return chroma(lab_color) >= COLORFUL_CHROMA
+
+
+def color_distance(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.hypot(LIGHTNESS_WEIGHT * (a[0] - b[0]), np.hypot(a[1] - b[1], a[2] - b[2])))
+
+
+def hue_degrees(lab_color: np.ndarray) -> float:
+    return float(np.degrees(np.arctan2(lab_color[2], lab_color[1])))
+
+
+def hue_distance(a: np.ndarray, b: np.ndarray) -> float:
+    difference = abs(hue_degrees(a) - hue_degrees(b)) % 360
+    return min(difference, 360 - difference) + HUE_LIGHTNESS_WEIGHT * abs(a[0] - b[0])
+
+
 def nearest_patch(color: Color, patches: list[Patch]) -> Patch | None:
-    candidates = [patch for patch in patches if lab(patch.color)[0] <= WHITE_LIGHTNESS]
+    candidates = [(patch, lab(patch.color)) for patch in patches]
+    candidates = [(patch, value) for patch, value in candidates if not is_white(value)]
+    target = lab(color)
+    colorful = [(patch, value) for patch, value in candidates if is_colorful(value)]
+    if is_colorful(target) and colorful:
+        return min(colorful, key=lambda candidate: hue_distance(candidate[1], target))[0]
     if not candidates:
         return None
-    target = lab(color)
-    return min(candidates, key=lambda patch: float(np.linalg.norm(lab(patch.color) - target)))
+    return min(candidates, key=lambda candidate: color_distance(candidate[1], target))[0]
 
 
 def save_palette(patches: list[Patch], path: Path = PALETTE_FILE) -> None:

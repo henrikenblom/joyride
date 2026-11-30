@@ -97,3 +97,33 @@ def test_finds_black_patch_merged_with_dark_borders_and_rows_cut_by_the_edge():
     height = cut.height // DENSITY
     colors = sorted(patch.color for patch in detect_patches(cut, 0, 0, width, height))
     assert colors == sorted(color for row in GRID_COLORS for color in row)
+
+
+JSPAINT_LIKE = [Patch(color, index, 0) for index, color in enumerate([
+    (0, 0, 0), (128, 128, 128), (192, 192, 192), (255, 255, 255), (129, 0, 7), (255, 0, 24),
+    (128, 127, 27), (255, 253, 64), (255, 254, 139), (255, 0, 128), (255, 0, 250), (255, 122, 73),
+    (0, 66, 126), (0, 132, 250), (0, 128, 24),
+])]
+
+
+def test_bright_yellow_is_not_mistaken_for_white():
+    assert nearest_patch((240, 210, 90), JSPAINT_LIKE).color in {(255, 253, 64), (255, 254, 139)}
+
+
+def test_muted_pink_matches_a_pink_not_gray():
+    assert nearest_patch((205, 115, 145), JSPAINT_LIKE).color == (255, 0, 128)
+
+
+def test_grayish_lines_still_match_gray():
+    assert nearest_patch((120, 118, 125), JSPAINT_LIKE).color == (128, 128, 128)
+    assert nearest_patch((25, 20, 20), JSPAINT_LIKE).color == (0, 0, 0)
+
+
+def test_muted_blue_matches_blue():
+    assert nearest_patch((50, 120, 180), JSPAINT_LIKE).color in {(0, 66, 126), (0, 132, 250)}
+
+
+def test_orange_matches_orange_not_brown():
+    palette = JSPAINT_LIKE + [Patch((129, 61, 14), 99, 0)]
+    assert nearest_patch((240, 150, 50), palette).color == (255, 122, 73)
+    assert nearest_patch((130, 80, 40), palette).color == (129, 61, 14)
