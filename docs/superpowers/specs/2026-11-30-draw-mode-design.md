@@ -99,3 +99,12 @@ When abort is pressed while idle, the board enters the aborted state too, so the
 - The default size.
 - How the display state is rendered.
 - Updating the README modes table and adding a Draw section.
+
+## Revision: absolute positioning (2026-11-30)
+
+Hardware testing showed that macOS pointer acceleration scales each relative report by its vector length. A diagonal step moves about 17% further than a straight one, so drawings drift (a triangle missed closing by 14 px). The user chose absolute positioning:
+
+- **Draw mode uses HID-Project's `AbsoluteMouse`** (moves and the left button). Measured on macOS: absolute coordinates −32767..32767 map linearly onto the **main display only** (0,0 = its center, y down).
+- **`BEGIN x y w h`** replaces `BEGIN`: the origin is screen point (x, y) on a main display of w × h points, top-left based. `GO`/`DOT` coordinates are now **screen points** relative to that origin. Everything else in the protocol is unchanged.
+- The board converts each position to absolute HID units: `round(p * 65534 / extent) - 32767`, clamped to ±32767. It still walks lines in small steps with the settle pause at line ends, so apps that sample the mouse per frame keep corners.
+- **The tool reads the cursor position and main display size** through macOS (`osascript` with JavaScript for Automation, `NSEvent.mouseLocation` and `NSScreen.mainScreen`, flipping y). It refuses with a clear message if the cursor isn't on the main display. `size:` is now in screen points, default 400 × 400.
