@@ -74,3 +74,26 @@ def test_save_and_load_round_trip(tmp_path):
 
 def test_load_without_file_gives_empty_palette(tmp_path):
     assert load_palette(tmp_path / "missing.json") == []
+
+
+def bordered_palette_image():
+    border = 3
+    columns, rows = 4, 2
+    image = Image.new("RGB", (columns * CELL_POINTS * DENSITY, rows * CELL_POINTS * DENSITY), (0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    for row, colors in enumerate(GRID_COLORS):
+        for column, color in enumerate(colors):
+            left = column * CELL_POINTS * DENSITY + border
+            top = row * CELL_POINTS * DENSITY + border
+            size = CELL_POINTS * DENSITY - 2 * border
+            draw.rectangle([left, top, left + size - 1, top + size - 1], fill=color)
+    return image
+
+
+def test_finds_black_patch_merged_with_dark_borders_and_rows_cut_by_the_edge():
+    image = bordered_palette_image()
+    cut = image.crop((0, 0, image.width, image.height - 8))
+    width = image.width // DENSITY
+    height = cut.height // DENSITY
+    colors = sorted(patch.color for patch in detect_patches(cut, 0, 0, width, height))
+    assert colors == sorted(color for row in GRID_COLORS for color in row)

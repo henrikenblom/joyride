@@ -13,6 +13,9 @@ MIN_PATCH_PIXELS = 30
 MIN_FILL_RATIO = 0.8
 MAX_ASPECT_RATIO = 3.0
 WHITE_LIGHTNESS = 92.0
+SAME_POSITION_POINTS = 3
+CELL_SAMPLE_FRACTION = 0.2
+UNIFORM_COLOR_SPREAD = 10.0
 
 Color = tuple[int, int, int]
 
@@ -44,8 +47,57 @@ def is_patch_shaped(region, shape: tuple[int, int]) -> bool:
             and not touches_edge(region.bbox, shape))
 
 
+def distinct_positions(values: list[int]) -> list[int]:
+    positions: list[int] = []
+    for value in sorted(values):
+        if not positions or value - positions[-1] > SAME_POSITION_POINTS:
+            positions.append(value)
+    return positions
+
+
+def grid_step(positions: list[int]) -> float | None:
+    if len(positions) < 2:
+        return None
+    return float(np.median(np.diff(positions)))
+
+
+def grid_line(anchor: int, step: float, start: int, end: int) -> list[float]:
+    first = anchor - step * int((anchor - start) / step)
+    return [value for value in np.arange(first, end, step) if start < value < end]
+
+
+def sample_cell(pixels: np.ndarray, center_x: float, center_y: float, radius: int) -> Color | None:
+    row, column = int(center_y), int(center_x)
+    window = pixels[max(0, row - radius):row + radius + 1, max(0, column - radius):column + radius + 1].reshape(-1, 3)
+    if window.size == 0 or window.std(axis=0).max() > UNIFORM_COLOR_SPREAD:
+        return None
+    return tuple(int(round(value)) for value in window.mean(axis=0))
+
+
+def complete_grid(found: list[Patch], pixels: np.ndarray, left: int, top: int, width: int, height: int) -> list[Patch]:
+    columns = distinct_positions([patch.x for patch in found])
+    rows = distinct_positions([patch.y for patch in found])
+    step_x = grid_step(columns)
+    if step_x is None:
+        return found
+    step_y = grid_step(rows) or step_x
+    scale_x, scale_y = pixels.shape[1] / width, pixels.shape[0] / height
+    radius = max(1, int(min(step_x * scale_x, step_y * scale_y) * CELL_SAMPLE_FRACTION))
+    patches = []
+    for y in grid_line(rows[0], step_y, top, top + height):
+        for x in grid_line(columns[0], step_x, left, left + width):
+            color = sample_cell(pixels, (x - left) * scale_x, (y - top) * scale_y, radius)
+            if color is not None:
+                patches.append(Patch(color, round(x), round(y)))
+    return patches
+
+
 def detect_patches(image: Image.Image, left: int, top: int, width: int, height: int) -> list[Patch]:
     pixels = np.asarray(image.convert("RGB"))
+    return complete_grid(box_patches(pixels, left, top, width, height), pixels, left, top, width, height)
+
+
+def box_patches(pixels: np.ndarray, left: int, top: int, width: int, height: int) -> list[Patch]:
     regions = label(color_buckets(pixels), background=-1, connectivity=1)
     scale_x, scale_y = width / pixels.shape[1], height / pixels.shape[0]
     patches = []
