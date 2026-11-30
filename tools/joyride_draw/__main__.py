@@ -2,7 +2,7 @@ import argparse
 import re
 import sys
 import time
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Callable
@@ -10,6 +10,7 @@ from typing import Callable
 import serial
 
 from .calibration import CalibrationError, DrawingArea, area_from_corners, load_area, place_in_area, save_area
+from .completion import enable_line_editing
 from .cursor import CaptureError, CursorError, ScreenPosition, capture_region, locate_cursor, wait_for_click
 from .drawing import MAX_POINTS, begin_command, stroke_commands
 from .keyboard import escape_listener
@@ -215,12 +216,19 @@ def generation_failed(drawing: Future) -> bool:
     return drawing.done() and drawing.exception() is not None
 
 
-def wait_for_drawing_and_play(drawing: Future, session: Session) -> str | None:
-    with session.listen_for_escape() as escape_pressed:
-        stop_reason = wait_for_play(session, lambda: escape_pressed() or generation_failed(drawing))
+def wait_for_generation(drawing: Future, escape_pressed: Callable[[], bool]) -> str | None:
+    while not drawing.done():
+        if escape_pressed():
+            return CANCELLED
+        wait([drawing], timeout=STATUS_POLL_SECONDS)
     if generation_failed(drawing):
         return str(drawing.exception())
-    return stop_reason
+    return None
+
+
+def wait_for_drawing_and_play(drawing: Future, session: Session) -> str | None:
+    with session.listen_for_escape() as escape_pressed:
+        return wait_for_generation(drawing, escape_pressed) or wait_for_play(session, escape_pressed)
 
 
 def current_palette(session: Session) -> list[Patch]:
@@ -304,6 +312,7 @@ def describe_area(area: DrawingArea) -> str:
 
 
 def run(session: Session) -> None:
+    enable_line_editing()
     print(USAGE)
     if session.area is not None:
         print(f"Using saved calibration: {describe_area(session.area)}")

@@ -413,3 +413,18 @@ def test_keeps_the_saved_palette_when_it_cannot_be_found():
     assert handle_input("draw balloon", session) == "Done"
     origin_x, origin_y = session.port.drawing_lines()[0].split()[1:3]
     assert red_click_target(session) == f"GO {red.x - int(origin_x)} {red.y - int(origin_y)}\n".encode()
+
+
+def test_slow_refusal_is_reported_before_asking_for_play():
+    import time
+    from tools.joyride_draw.imagegen import ImageGenerationError
+    board = FakeBoard(statuses=["draw started"])
+    session, _ = make_session(port=board)
+
+    def slow_refusal(subject, colored):
+        time.sleep(0.2)
+        raise ImageGenerationError("Gemini returned no image")
+
+    session.generate_drawing = slow_refusal
+    assert handle_input("draw balloon", session) == "Gemini returned no image"
+    assert b"ARM\n" not in board.written
