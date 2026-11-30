@@ -31,6 +31,7 @@ constexpr uint8_t DRAW_SETTLE_TICKS = 5;
 constexpr unsigned long DRAW_IDLE_PEN_TIMEOUT_MILLIS = 2000;
 constexpr size_t SERIAL_LINE_MAX = 64;
 constexpr unsigned long SERIAL_BAUD_RATE = 115200;
+constexpr unsigned long USB_REENUMERATION_DELAY_MILLIS = 500;
 constexpr uint16_t DOWN_MASK = 0b0000000000000100;
 constexpr uint16_t FIRE_MASK = 0b0000000000000010;
 constexpr uint16_t SWITCH3_MASK = 0b0000001000000000;
@@ -799,7 +800,14 @@ bool initializeDisplay() {
     return displayInitialized;
 }
 
+void reenumerateUsb() {
+    USBDevice.detach();
+    delay(USB_REENUMERATION_DELAY_MILLIS);
+    USBDevice.attach();
+}
+
 void setup() {
+    reenumerateUsb();
     SerialUSB.begin(SERIAL_BAUD_RATE);
     loadSettings();
     if (currentMode == BOOT_KEYBOARD) {
