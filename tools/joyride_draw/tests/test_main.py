@@ -1,6 +1,7 @@
 import json
 
 from tools.joyride_draw.__main__ import Session, handle_input
+from tools.joyride_draw.cursor import CursorError, ScreenPosition
 from tools.joyride_draw.llm import build_drawing_prompt
 from tools.joyride_draw.tests.test_link import FakePort
 
@@ -15,7 +16,8 @@ def make_session(llm_answers, port=None):
         prompts.append(prompt)
         return answers.pop(0)
 
-    session = Session(ask_llm=fake_llm, port=port or FakePort([b"ok\n"] * 20))
+    session = Session(ask_llm=fake_llm, port=port or FakePort([b"ok\n"] * 20),
+                      locate_cursor=lambda: ScreenPosition(x=100, y=200, width=3440, height=1440))
     return session, prompts
 
 
@@ -38,7 +40,7 @@ def test_draw_retries_once_on_bad_json():
     message = handle_input("draw: balloon", session)
     assert len(prompts) == 2
     assert message == "Done"
-    assert session.port.written[0] == b"BEGIN\n"
+    assert session.port.written[0] == b"BEGIN 100 200 3440 1440\n"
 
 
 def test_draw_gives_up_after_second_bad_json():
@@ -52,6 +54,17 @@ def test_draw_gives_up_after_second_bad_json():
 def test_draw_reports_aborted():
     session, _ = make_session([VALID_DRAWING], port=FakePort([b"ok\n", b"aborted\n"]))
     assert handle_input("draw: balloon", session) == "Aborted"
+
+
+def test_draw_refuses_when_cursor_is_off_the_main_display():
+    session, _ = make_session([VALID_DRAWING])
+
+    def off_screen():
+        raise CursorError("Move the cursor to the main display")
+
+    session.locate_cursor = off_screen
+    assert "main display" in handle_input("draw: balloon", session)
+    assert session.port.written == []
 
 
 def test_quit_returns_none():

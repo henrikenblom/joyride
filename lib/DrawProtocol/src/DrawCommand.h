@@ -8,6 +8,8 @@ struct DrawCommand {
     DrawCommandType type;
     int16_t x;
     int16_t y;
+    int16_t width;
+    int16_t height;
 };
 
 DrawCommand parseDrawCommand(const char *line);

@@ -4,11 +4,12 @@ import sys
 from dataclasses import dataclass
 from typing import Callable
 
+from .cursor import CursorError, ScreenPosition, locate_cursor
 from .drawing import DrawingFormatError, parse_drawing, scale_drawing, to_commands
 from .link import StreamResult, find_joyride_port, stream_commands
 from .llm import ask_llm, build_drawing_prompt
 
-DEFAULT_SIZE = 600
+DEFAULT_SIZE = 400
 SERIAL_TIMEOUT_SECONDS = 30
 LLM_ATTEMPTS = 2
 USAGE = "Commands: 'draw: <thing>', 'size: <width> <height>', 'quit'"
@@ -20,6 +21,7 @@ STREAM_MESSAGES = {StreamResult.DONE: "Done", StreamResult.ABORTED: "Aborted"}
 class Session:
     port: object
     ask_llm: Callable[[str], str] = ask_llm
+    locate_cursor: Callable[[], ScreenPosition] = locate_cursor
     width: int = DEFAULT_SIZE
     height: int = DEFAULT_SIZE
 
@@ -53,7 +55,11 @@ def handle_draw(subject: str, session: Session) -> str:
         return f"The claude CLI failed: {llm_error}"
     if error:
         return error
-    commands = to_commands(scale_drawing(drawing, session.width, session.height))
+    try:
+        origin = session.locate_cursor()
+    except CursorError as cursor_error:
+        return str(cursor_error)
+    commands = to_commands(scale_drawing(drawing, session.width, session.height), origin)
     print(f"Drawing {subject}...")
     result, message = stream_commands(session.port, commands)
     return STREAM_MESSAGES.get(result, f"Error: {message}")

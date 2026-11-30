@@ -12,19 +12,20 @@ constexpr size_t MAX_NAME_LENGTH = 8;
 struct NamedCommand {
     const char *name;
     DrawCommandType type;
-    bool takesCoordinates;
+    uint8_t argumentCount;
 };
 
 constexpr NamedCommand NAMED_COMMANDS[] = {
-    {"BEGIN", DrawCommandType::BEGIN, false},
-    {"PU", DrawCommandType::PEN_UP, false},
-    {"PD", DrawCommandType::PEN_DOWN, false},
-    {"GO", DrawCommandType::GO, true},
-    {"DOT", DrawCommandType::DOT, true},
-    {"END", DrawCommandType::END, false},
+    {"BEGIN", DrawCommandType::BEGIN, 4},
+    {"PU", DrawCommandType::PEN_UP, 0},
+    {"PD", DrawCommandType::PEN_DOWN, 0},
+    {"GO", DrawCommandType::GO, 2},
+    {"DOT", DrawCommandType::DOT, 2},
+    {"END", DrawCommandType::END, 0},
 };
 
-constexpr DrawCommand INVALID_COMMAND = {DrawCommandType::INVALID, 0, 0};
+constexpr uint8_t MAX_ARGUMENTS = 4;
+constexpr DrawCommand INVALID_COMMAND = {DrawCommandType::INVALID, 0, 0, 0, 0};
 
 const char *skipSpaces(const char *text) {
     while (isspace(static_cast<unsigned char>(*text))) {
@@ -69,6 +70,10 @@ bool readCoordinate(const char *&text, int16_t &value) {
     return true;
 }
 
+bool hasValidScreen(const DrawCommand &command) {
+    return command.type != DrawCommandType::BEGIN || (command.width > 0 && command.height > 0);
+}
+
 }
 
 DrawCommand parseDrawCommand(const char *line) {
@@ -81,10 +86,15 @@ DrawCommand parseDrawCommand(const char *line) {
     if (named == nullptr) {
         return INVALID_COMMAND;
     }
-    DrawCommand command = {named->type, 0, 0};
-    if (named->takesCoordinates &&
-        !(readCoordinate(rest, command.x) && readCoordinate(rest, command.y))) {
+    int16_t arguments[MAX_ARGUMENTS] = {};
+    for (uint8_t index = 0; index < named->argumentCount; ++index) {
+        if (!readCoordinate(rest, arguments[index])) {
+            return INVALID_COMMAND;
+        }
+    }
+    if (*skipSpaces(rest) != '\0') {
         return INVALID_COMMAND;
     }
-    return *skipSpaces(rest) == '\0' ? command : INVALID_COMMAND;
+    const DrawCommand command = {named->type, arguments[0], arguments[1], arguments[2], arguments[3]};
+    return hasValidScreen(command) ? command : INVALID_COMMAND;
 }

@@ -1,25 +1,31 @@
 #include <unity.h>
 #include <string.h>
 #include "DrawSession.h"
+#include "AbsoluteMapping.h"
 
 constexpr uint8_t MAX_STEP = 2;
 constexpr unsigned long IDLE_TIMEOUT = 2000;
 constexpr uint8_t SETTLE_TICKS = 3;
 constexpr int MAX_EVENTS = 64;
+constexpr int16_t ORIGIN_X = 1000;
+constexpr int16_t ORIGIN_Y = 500;
+constexpr int16_t SCREEN_WIDTH = 2000;
+constexpr int16_t SCREEN_HEIGHT = 1000;
+constexpr const char *BEGIN_LINE = "BEGIN 1000 500 2000 1000";
 
 class FakeOutput : public DrawOutput {
 public:
-    int x = 0;
-    int y = 0;
+    int16_t absoluteX = 0;
+    int16_t absoluteY = 0;
     int moveCount = 0;
     bool penEvents[MAX_EVENTS] = {};
     int penEventCount = 0;
     char lastResponse[32] = "";
     int responseCount = 0;
 
-    void move(const int8_t deltaX, const int8_t deltaY) override {
-        x += deltaX;
-        y += deltaY;
+    void moveTo(const int16_t x, const int16_t y) override {
+        absoluteX = x;
+        absoluteY = y;
         moveCount++;
     }
 
@@ -52,6 +58,11 @@ void tearDown() {
     delete output;
 }
 
+void assertAt(const int16_t x, const int16_t y) {
+    TEST_ASSERT_EQUAL_INT16(pointToAbsolute(ORIGIN_X + x, SCREEN_WIDTH), output->absoluteX);
+    TEST_ASSERT_EQUAL_INT16(pointToAbsolute(ORIGIN_Y + y, SCREEN_HEIGHT), output->absoluteY);
+}
+
 void submit(const char *line) {
     session->submitLine(line, now);
 }
@@ -68,13 +79,18 @@ void submitAndRun(const char *line) {
 }
 
 void test_begin_responds_ok() {
-    submit("BEGIN");
+    submit(BEGIN_LINE);
     TEST_ASSERT_EQUAL_STRING("ok", output->lastResponse);
     TEST_ASSERT_FALSE(session->isBusy());
 }
 
+void test_begin_moves_to_origin() {
+    submit(BEGIN_LINE);
+    assertAt(0, 0);
+}
+
 void test_go_with_pen_down_moves_to_target_then_ok() {
-    submitAndRun("BEGIN");
+    submitAndRun(BEGIN_LINE);
     submitAndRun("PD");
     TEST_ASSERT_TRUE(output->penIsDown());
     const int responsesBefore = output->responseCount;
@@ -82,41 +98,37 @@ void test_go_with_pen_down_moves_to_target_then_ok() {
     TEST_ASSERT_TRUE(session->isBusy());
     TEST_ASSERT_EQUAL_INT(responsesBefore, output->responseCount);
     runUntilIdle();
-    TEST_ASSERT_EQUAL_INT(10, output->x);
-    TEST_ASSERT_EQUAL_INT(-4, output->y);
+    assertAt(10, -4);
     TEST_ASSERT_EQUAL_INT(responsesBefore + 1, output->responseCount);
     TEST_ASSERT_EQUAL_STRING("ok", output->lastResponse);
 }
 
 void test_go_is_absolute_from_origin() {
-    submitAndRun("BEGIN");
+    submitAndRun(BEGIN_LINE);
     submitAndRun("GO 10 0");
     submitAndRun("GO 10 5");
-    TEST_ASSERT_EQUAL_INT(10, output->x);
-    TEST_ASSERT_EQUAL_INT(5, output->y);
+    assertAt(10, 5);
 }
 
 void test_dot_presses_and_releases() {
-    submitAndRun("BEGIN");
+    submitAndRun(BEGIN_LINE);
     const int penEventsBefore = output->penEventCount;
     submitAndRun("DOT 3 3");
     TEST_ASSERT_EQUAL_INT(penEventsBefore + 3, output->penEventCount);
     TEST_ASSERT_FALSE(output->penEvents[penEventsBefore]);
     TEST_ASSERT_TRUE(output->penEvents[penEventsBefore + 1]);
     TEST_ASSERT_FALSE(output->penEvents[penEventsBefore + 2]);
-    TEST_ASSERT_EQUAL_INT(3, output->x);
-    TEST_ASSERT_EQUAL_INT(3, output->y);
+    assertAt(3, 3);
     TEST_ASSERT_EQUAL_STRING("ok", output->lastResponse);
 }
 
 void test_end_returns_to_origin_with_pen_up() {
-    submitAndRun("BEGIN");
+    submitAndRun(BEGIN_LINE);
     submitAndRun("PD");
     submitAndRun("GO 20 -8");
     submitAndRun("END");
     TEST_ASSERT_FALSE(output->penIsDown());
-    TEST_ASSERT_EQUAL_INT(0, output->x);
-    TEST_ASSERT_EQUAL_INT(0, output->y);
+    assertAt(0, 0);
     TEST_ASSERT_EQUAL_STRING("ok", output->lastResponse);
 }
 
@@ -126,7 +138,7 @@ void test_bad_command_responds_err() {
 }
 
 void test_abort_mid_go_releases_pen_and_stops() {
-    submitAndRun("BEGIN");
+    submitAndRun(BEGIN_LINE);
     submitAndRun("PD");
     submit("GO 100 0");
     session->tick(now);
@@ -143,16 +155,18 @@ void test_abort_mid_go_releases_pen_and_stops() {
 }
 
 void test_aborted_rejects_until_begin() {
-    submitAndRun("BEGIN");
+    submitAndRun(BEGIN_LINE);
     session->abort();
     submitAndRun("GO 1 1");
     TEST_ASSERT_EQUAL_STRING("aborted", output->lastResponse);
-    TEST_ASSERT_EQUAL_INT(0, output->moveCount);
-    submitAndRun("BEGIN");
+    const int movesWhileAborted = output->moveCount;
+    submitAndRun("GO 2 2");
+    TEST_ASSERT_EQUAL_INT(movesWhileAborted, output->moveCount);
+    submitAndRun(BEGIN_LINE);
     TEST_ASSERT_EQUAL_STRING("ok", output->lastResponse);
     submitAndRun("GO 1 1");
     TEST_ASSERT_EQUAL_STRING("ok", output->lastResponse);
-    TEST_ASSERT_EQUAL_INT(1, output->x);
+    assertAt(1, 1);
 }
 
 void test_abort_while_idle_aborts_next_command() {
@@ -185,11 +199,11 @@ void test_long_go_keeps_pen_down_after_finishing() {
 }
 
 void test_go_settles_at_target_before_ok() {
-    submitAndRun("BEGIN");
+    submitAndRun(BEGIN_LINE);
     submit("GO 4 0");
     session->tick(now);
     session->tick(now);
-    TEST_ASSERT_EQUAL_INT(4, output->x);
+    assertAt(4, 0);
     const int responsesAtTarget = output->responseCount;
     for (int tick = 0; tick < SETTLE_TICKS - 1; tick++) {
         session->tick(now);
@@ -210,7 +224,7 @@ void test_reset_releases_pen() {
 }
 
 void test_state_is_drawing_while_busy() {
-    submitAndRun("BEGIN");
+    submitAndRun(BEGIN_LINE);
     submit("GO 50 0");
     TEST_ASSERT_EQUAL(static_cast<int>(DrawState::DRAWING), static_cast<int>(session->state()));
 }
@@ -218,6 +232,7 @@ void test_state_is_drawing_while_busy() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_begin_responds_ok);
+    RUN_TEST(test_begin_moves_to_origin);
     RUN_TEST(test_go_with_pen_down_moves_to_target_then_ok);
     RUN_TEST(test_go_is_absolute_from_origin);
     RUN_TEST(test_dot_presses_and_releases);

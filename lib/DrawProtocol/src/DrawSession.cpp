@@ -1,4 +1,5 @@
 #include "DrawSession.h"
+#include "AbsoluteMapping.h"
 
 namespace {
 
@@ -45,9 +46,7 @@ void DrawSession::execute(const DrawCommand &command) {
     clearWork();
     switch (command.type) {
         case DrawCommandType::BEGIN:
-            aborted = false;
-            positionX = 0;
-            positionY = 0;
+            startDrawing(command);
             enqueue(ActionType::PEN_UP);
             break;
         case DrawCommandType::PEN_UP:
@@ -76,6 +75,25 @@ void DrawSession::execute(const DrawCommand &command) {
     }
     busy = true;
     advance();
+}
+
+void DrawSession::startDrawing(const DrawCommand &command) {
+    aborted = false;
+    originX = command.x;
+    originY = command.y;
+    screenWidth = command.width;
+    screenHeight = command.height;
+    positionX = 0;
+    positionY = 0;
+    cursorX = 0;
+    cursorY = 0;
+    moveCursorBy(0, 0);
+}
+
+void DrawSession::moveCursorBy(const int8_t deltaX, const int8_t deltaY) {
+    cursorX = static_cast<int16_t>(cursorX + deltaX);
+    cursorY = static_cast<int16_t>(cursorY + deltaY);
+    output.moveTo(pointToAbsolute(originX + cursorX, screenWidth), pointToAbsolute(originY + cursorY, screenHeight));
 }
 
 void DrawSession::enqueue(const ActionType type, const int16_t x, const int16_t y) {
@@ -123,7 +141,7 @@ void DrawSession::tick(const unsigned long nowMillis) {
     int8_t deltaX = 0;
     int8_t deltaY = 0;
     if (stepper.nextStep(deltaX, deltaY)) {
-        output.move(deltaX, deltaY);
+        moveCursorBy(deltaX, deltaY);
     } else if (settleTicksRemaining > 0) {
         settleTicksRemaining--;
     }

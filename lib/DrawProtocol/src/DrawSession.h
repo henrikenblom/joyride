@@ -7,7 +7,7 @@
 class DrawOutput {
 public:
     virtual ~DrawOutput() = default;
-    virtual void move(int8_t deltaX, int8_t deltaY) = 0;
+    virtual void moveTo(int16_t absoluteX, int16_t absoluteY) = 0;
     virtual void setPen(bool down) = 0;
     virtual void respond(const char *response) = 0;
 };
@@ -43,6 +43,8 @@ private:
     void setPen(bool down);
     void clearWork();
     void releaseIdlePen(unsigned long nowMillis);
+    void startDrawing(const DrawCommand &command);
+    void moveCursorBy(int8_t deltaX, int8_t deltaY);
 
     DrawOutput &output;
     const uint8_t maxStep;
@@ -58,5 +60,11 @@ private:
     bool penDown = false;
     int16_t positionX = 0;
     int16_t positionY = 0;
+    int16_t cursorX = 0;
+    int16_t cursorY = 0;
+    int16_t originX = 0;
+    int16_t originY = 0;
+    int16_t screenWidth = 1;
+    int16_t screenHeight = 1;
     unsigned long lastActivityMillis = 0;
 };

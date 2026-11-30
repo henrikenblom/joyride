@@ -67,17 +67,17 @@ struct Settings {
 
 FlashStorage(settingsStorage, Settings);
 
-class BootMouseDrawOutput : public DrawOutput {
+class AbsoluteMouseDrawOutput : public DrawOutput {
 public:
-    void move(const int8_t deltaX, const int8_t deltaY) override {
-        BootMouse.move(deltaX, deltaY);
+    void moveTo(const int16_t absoluteX, const int16_t absoluteY) override {
+        AbsoluteMouse.moveTo(absoluteX, absoluteY);
     }
 
     void setPen(const bool down) override {
         if (down) {
-            BootMouse.press(MOUSE_LEFT);
+            AbsoluteMouse.press(MOUSE_LEFT);
         } else {
-            BootMouse.release(MOUSE_LEFT);
+            AbsoluteMouse.release(MOUSE_LEFT);
         }
     }
 
@@ -122,7 +122,7 @@ unsigned long lastDirectionHeldTime = 0;
 uint8_t mouseSpeedLevel = MOUSE_SPEED_LEVEL_DEFAULT;
 float mouseRemainderX = 0.0f;
 float mouseRemainderY = 0.0f;
-BootMouseDrawOutput drawOutput;
+AbsoluteMouseDrawOutput drawOutput;
 DrawSession drawSession(drawOutput, DRAW_MAX_STEP, DRAW_IDLE_PEN_TIMEOUT_MILLIS, DRAW_SETTLE_TICKS);
 unsigned long lastDrawTickTime = 0;
 DrawState lastShownDrawState = DrawState::IDLE;
@@ -792,6 +792,8 @@ void setup() {
         Gamepad.releaseAll();
         BootMouse.begin();
         BootMouse.releaseAll();
+        AbsoluteMouse.begin();
+        AbsoluteMouse.releaseAll();
     }
 
     Wire.begin();

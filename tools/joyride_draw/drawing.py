@@ -1,6 +1,8 @@
 import json
 from dataclasses import dataclass
 
+from .cursor import ScreenPosition
+
 GRID_LIMIT = 100
 MAX_POINTS = 400
 
@@ -102,8 +104,12 @@ def stroke_commands(stroke: list[Point]) -> list[str]:
     return ["PU", format_point("GO", stroke[0]), "PD"] + [format_point("GO", point) for point in stroke[1:]]
 
 
-def to_commands(drawing: Drawing) -> list[str]:
-    commands = ["BEGIN"]
+def begin_command(origin: ScreenPosition) -> str:
+    return f"BEGIN {origin.x} {origin.y} {origin.width} {origin.height}"
+
+
+def to_commands(drawing: Drawing, origin: ScreenPosition) -> list[str]:
+    commands = [begin_command(origin)]
     for stroke in drawing.strokes:
         commands += stroke_commands(stroke)
     commands.append("PU")

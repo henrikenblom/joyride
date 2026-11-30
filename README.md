@@ -22,7 +22,7 @@ The mouse is exposed as its own USB HID interface, since some hosts (e.g. macOS)
 
 ### Draw
 
-In Draw mode the joyride draws by itself. It takes over the mouse and executes drawing commands sent over its USB serial port. The joystick is ignored, so you can't fight the drawing. Press the **speed down** button to abort a drawing in progress. The display shows the drawing state (idle, drawing or aborted).
+In Draw mode the joyride draws by itself. It takes over the mouse and executes drawing commands sent over its USB serial port. It positions the pointer absolutely, so drawings aren't distorted by pointer acceleration. On macOS, absolute positioning only reaches the **main display**, so draw there. The joystick is ignored, so you can't fight the drawing. Press the **speed down** button to abort a drawing in progress. The display shows the drawing state (idle, drawing or aborted).
 
 #### Prompting tool
 
@@ -39,15 +39,15 @@ joyride> size: 800 600
 joyride> draw: balloon
 ```
 
-`size: <width> <height>` sets the maximum drawing size (default 600 × 600). The unit is mouse movement, not screen pixels: with macOS pointer acceleration on, one unit is roughly a quarter of a pixel. After `draw:`, place the cursor where the center of the drawing should be while the LLM is thinking. The drawing starts as soon as the answer arrives.
+`size: <width> <height>` sets the maximum drawing size in screen points (default 400 × 400). After `draw:`, place the cursor where the center of the drawing should be while the LLM is thinking. The drawing starts as soon as the answer arrives.
 
 #### Serial protocol
 
-Commands are line-based and case-insensitive. Every line gets exactly one response, sent once the command has finished: `ok`, `err <reason>` or `aborted`. Coordinates are relative to where the cursor was at `BEGIN`; +x is right, +y is down.
+Commands are line-based and case-insensitive. Every line gets exactly one response, sent once the command has finished: `ok`, `err <reason>` or `aborted`. Coordinates are screen points relative to the origin given to `BEGIN`; +x is right, +y is down.
 
 | Command   | Meaning |
 |-----------|---------|
-| `BEGIN`   | Start a drawing at the current cursor position, with the pen up. Clears an abort. |
+| `BEGIN x y w h` | Start a drawing with its origin at screen point (x, y) on a main display of w × h points, with the pen up. Clears an abort. |
 | `PU`/`PD` | Pen up / pen down (releases / holds the left mouse button) |
 | `GO x y`  | Move to (x, y), drawing a line if the pen is down |
 | `DOT x y` | Draw a dot at (x, y) |

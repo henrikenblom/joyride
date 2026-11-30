@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from tools.joyride_draw.cursor import ScreenPosition
 from tools.joyride_draw.drawing import (
     Drawing,
     DrawingFormatError,
@@ -9,6 +10,9 @@ from tools.joyride_draw.drawing import (
     scale_drawing,
     to_commands,
 )
+
+
+ORIGIN = ScreenPosition(x=1720, y=720, width=3440, height=1440)
 
 
 def xs(drawing):
@@ -71,11 +75,11 @@ def test_scale_centers_on_origin():
 
 def test_to_commands_sequence():
     drawing = Drawing(strokes=[[(0, 0), (10, 0), (10, 10)]], dots=[(5, 5)])
-    assert to_commands(drawing) == [
-        "BEGIN", "PU", "GO 0 0", "PD", "GO 10 0", "GO 10 10", "PU", "DOT 5 5", "END",
+    assert to_commands(drawing, ORIGIN) == [
+        "BEGIN 1720 720 3440 1440", "PU", "GO 0 0", "PD", "GO 10 0", "GO 10 10", "PU", "DOT 5 5", "END",
     ]
 
 
 def test_to_commands_rounds_to_int():
     drawing = Drawing(strokes=[[(0.4, -0.6), (10.5, 2.49)]], dots=[])
-    assert to_commands(drawing)[2:5] == ["GO 0 -1", "PD", "GO 10 2"]
+    assert to_commands(drawing, ORIGIN)[2:5] == ["GO 0 -1", "PD", "GO 10 2"]
