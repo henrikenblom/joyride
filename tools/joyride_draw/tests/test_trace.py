@@ -90,3 +90,38 @@ def test_simplify_drops_collinear_points():
 def test_order_strokes_starts_each_stroke_near_the_last_end():
     strokes = [[(0, 0), (10, 0)], [(100, 0), (90, 0)], [(11, 0), (50, 0)]]
     assert order_strokes(strokes) == [[(0, 0), (10, 0)], [(11, 0), (50, 0)], [(90, 0), (100, 0)]]
+
+
+def color_close(actual, expected, tolerance=40):
+    return all(abs(a - e) <= tolerance for a, e in zip(actual, expected))
+
+
+def test_colored_lines_keep_their_colors():
+    from tools.joyride_draw.trace import image_to_colored_strokes
+    image = blank()
+    draw = ImageDraw.Draw(image)
+    draw.line([(50, 60), (350, 60)], fill=(220, 20, 20), width=8)
+    draw.ellipse([120, 140, 280, 300], outline=(20, 40, 220), width=8)
+    colored = image_to_colored_strokes(image)
+    assert len(colored) == 2
+    colors = [color for color, _ in colored]
+    assert any(color_close(color, (220, 20, 20)) for color in colors)
+    assert any(color_close(color, (20, 40, 220)) for color in colors)
+
+
+def test_light_colored_lines_are_traced():
+    from tools.joyride_draw.trace import image_to_colored_strokes
+    image = blank()
+    ImageDraw.Draw(image).line([(50, 200), (350, 200)], fill=(250, 220, 40), width=8)
+    colored = image_to_colored_strokes(image)
+    assert len(colored) == 1
+    assert color_close(colored[0][0], (250, 220, 40))
+
+
+def test_black_drawing_traces_the_same_strokes_in_both_modes():
+    from tools.joyride_draw.trace import image_to_colored_strokes
+    image = blank()
+    draw = ImageDraw.Draw(image)
+    draw.line([(50, 200), (350, 200)], fill="black", width=6)
+    draw.ellipse([100, 50, 300, 150], outline="black", width=6)
+    assert [stroke for _, stroke in image_to_colored_strokes(image)] == image_to_strokes(image)

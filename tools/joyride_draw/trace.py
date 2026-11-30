@@ -19,13 +19,25 @@ NEIGHBOR_OFFSETS = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0)
 
 Pixel = tuple[int, int]
 Stroke = list[Point]
+Color = tuple[int, int, int]
+ColoredStroke = tuple[Color, Stroke]
 
 
-def ink_mask(image: Image.Image) -> np.ndarray:
-    gray = image.convert("L")
-    scale = WORK_SIZE / max(gray.size)
-    resized = gray.resize((max(1, round(gray.width * scale)), max(1, round(gray.height * scale))), Image.LANCZOS)
-    return dilation(np.asarray(resized) < INK_THRESHOLD, disk(LINE_THICKENING))
+def working_pixels(image: Image.Image) -> np.ndarray:
+    rgb = image.convert("RGB")
+    scale = WORK_SIZE / max(rgb.size)
+    resized = rgb.resize((max(1, round(rgb.width * scale)), max(1, round(rgb.height * scale))), Image.LANCZOS)
+    return np.asarray(resized)
+
+
+def ink_mask(pixels: np.ndarray) -> np.ndarray:
+    return dilation(pixels.min(axis=2) < INK_THRESHOLD, disk(LINE_THICKENING))
+
+
+def median_color(pixels: np.ndarray, coordinates: list[Pixel]) -> Color:
+    rows = [row for row, _ in coordinates]
+    columns = [column for _, column in coordinates]
+    return tuple(int(value) for value in np.median(pixels[rows, columns], axis=0))
 
 
 def neighbors(pixel: Pixel, pixels: set[Pixel]) -> list[Pixel]:
@@ -102,31 +114,31 @@ def simplify_loop(points: list[Point], tolerance: float) -> list[Point]:
     return simplify(points[:middle + 1], tolerance)[:-1] + simplify(points[middle:], tolerance)
 
 
-def component_strokes(mask: np.ndarray) -> list[Stroke]:
+def component_strokes(pixels: np.ndarray) -> list[ColoredStroke]:
     strokes = []
-    labels = label(mask, connectivity=2)
+    labels = label(ink_mask(pixels), connectivity=2)
     for region in regionprops(labels):
         if region.area < MIN_INK_PIXELS:
             continue
         top, left, bottom, right = region.bbox
         if max(bottom - top, right - left) <= DOT_MAX_SIZE:
             row, column = region.centroid
-            strokes.append([(column, row)])
+            strokes.append((median_color(pixels, [(round(row), round(column))]), [(column, row)]))
             continue
         skeleton = skeletonize(labels == region.label)
         for path in skeleton_paths(skeleton):
             points = [(float(column), float(row)) for row, column in path]
-            strokes.append(simplify_loop(points, SIMPLIFY_TOLERANCE))
+            strokes.append((median_color(pixels, path), simplify_loop(points, SIMPLIFY_TOLERANCE)))
     return strokes
 
 
-def to_grid(strokes: list[Stroke]) -> list[Stroke]:
-    points = [point for stroke in strokes for point in stroke]
+def to_grid(strokes: list[ColoredStroke]) -> list[ColoredStroke]:
+    points = [point for _, stroke in strokes for point in stroke]
     xs, ys = [x for x, _ in points], [y for _, y in points]
     center_x, center_y = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
     extent = max(max(xs) - min(xs), max(ys) - min(ys), 1.0)
     scale = 2 * GRID_LIMIT / extent
-    return [[((x - center_x) * scale, (y - center_y) * scale) for x, y in stroke] for stroke in strokes]
+    return [(color, [((x - center_x) * scale, (y - center_y) * scale) for x, y in stroke]) for color, stroke in strokes]
 
 
 def nearest_start(stroke: Stroke, position: Point) -> Stroke:
@@ -135,21 +147,33 @@ def nearest_start(stroke: Stroke, position: Point) -> Stroke:
     return stroke
 
 
-def order_strokes(strokes: list[Stroke]) -> list[Stroke]:
+def distance_to_ends(stroke: Stroke, position: Point) -> float:
+    return min(math.dist(stroke[0], position), math.dist(stroke[-1], position))
+
+
+def order_colored_strokes(strokes: list[ColoredStroke]) -> list[ColoredStroke]:
     if not strokes:
         return []
     ordered = [strokes[0]]
     remaining = list(strokes[1:])
     while remaining:
-        position = ordered[-1][-1]
-        closest = min(remaining, key=lambda stroke: min(math.dist(stroke[0], position), math.dist(stroke[-1], position)))
+        position = ordered[-1][1][-1]
+        closest = min(remaining, key=lambda colored: distance_to_ends(colored[1], position))
         remaining.remove(closest)
-        ordered.append(nearest_start(closest, position))
+        ordered.append((closest[0], nearest_start(closest[1], position)))
     return ordered
 
 
-def image_to_strokes(image: Image.Image) -> list[Stroke]:
-    strokes = component_strokes(ink_mask(image))
+def order_strokes(strokes: list[Stroke]) -> list[Stroke]:
+    return [stroke for _, stroke in order_colored_strokes([((0, 0, 0), stroke) for stroke in strokes])]
+
+
+def image_to_colored_strokes(image: Image.Image) -> list[ColoredStroke]:
+    strokes = component_strokes(working_pixels(image))
     if not strokes:
         return []
-    return order_strokes(to_grid(strokes))
+    return order_colored_strokes(to_grid(strokes))
+
+
+def image_to_strokes(image: Image.Image) -> list[Stroke]:
+    return [stroke for _, stroke in image_to_colored_strokes(image)]
