@@ -15,7 +15,7 @@ The project has three parts:
 
 ## Hardware
 
-The design files are in [`hardware/Joyride.f3z`](hardware/Joyride.f3z), a Fusion 360 archive with the circuit board and the case.
+The design files are Fusion 360 archives: the circuit board is in [`hardware/Joyride.f3z`](hardware/Joyride.f3z) and the case in [`hardware/Joyride_case.f3z`](hardware/Joyride_case.f3z).
 
 | Part | Role |
 |------|------|
