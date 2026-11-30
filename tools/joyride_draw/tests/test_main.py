@@ -140,6 +140,17 @@ def test_draw_uses_calibrated_area_instead_of_cursor():
     assert b"GO -225 0\n" in session.port.written
 
 
+def test_draw_reports_lost_connection_instead_of_crashing():
+    import serial
+
+    class DeadPort(FakePort):
+        def write(self, data):
+            raise serial.SerialException("write failed")
+
+    session, _ = make_session([VALID_DRAWING], port=DeadPort([]))
+    assert "connection" in handle_input("draw: balloon", session).lower()
+
+
 def test_quit_returns_none():
     session, _ = make_session([])
     assert handle_input("quit", session) is None

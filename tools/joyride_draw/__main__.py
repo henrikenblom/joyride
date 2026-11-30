@@ -3,10 +3,12 @@ import sys
 from dataclasses import dataclass
 from typing import Callable, Iterator
 
+import serial
+
 from .calibration import CalibrationError, DrawingArea, area_from_corners, load_area, place_in_area, save_area
 from .cursor import CursorError, ScreenPosition, locate_cursor, wait_for_click
 from .drawing import MAX_POINTS, begin_command, stroke_commands, strokes_from_chunks
-from .link import StreamResult, find_joyride_port, stream_commands
+from .link import ReconnectingPort, StreamResult, find_joyride_port, stream_commands
 from .llm import build_drawing_prompt, stream_llm
 
 DEFAULT_SIZE = 400
@@ -116,6 +118,8 @@ def handle_draw(subject: str, session: Session) -> str:
             return f"The claude CLI failed: {llm_error}"
         except CursorError as cursor_error:
             return str(cursor_error)
+        except (serial.SerialException, OSError) as connection_error:
+            return f"Lost the connection to the joyride ({connection_error}). Is it plugged in?"
         if strokes or result != StreamResult.DONE:
             return STREAM_MESSAGES.get(result, f"Error: {message}")
     return "Couldn't get a usable drawing from the LLM"
@@ -135,13 +139,25 @@ def handle_input(line: str, session: Session) -> str | None:
     return handler(argument.strip(), session)
 
 
-def open_port(port_name: str | None):
-    import serial
+class JoyrideNotFoundError(serial.SerialException):
+    pass
 
-    name = port_name or find_joyride_port()
-    if name is None:
-        sys.exit("Couldn't find the joyride. Is it plugged in? Use --port to choose a port.")
-    return serial.Serial(name, 115200, timeout=SERIAL_TIMEOUT_SECONDS)
+
+def port_opener(port_name: str | None) -> Callable[[], serial.Serial]:
+    def open_port() -> serial.Serial:
+        name = port_name or find_joyride_port()
+        if name is None:
+            raise JoyrideNotFoundError("couldn't find the joyride")
+        return serial.Serial(name, 115200, timeout=SERIAL_TIMEOUT_SECONDS)
+
+    return open_port
+
+
+def connect(port_name: str | None) -> ReconnectingPort:
+    try:
+        return ReconnectingPort(port_opener(port_name))
+    except serial.SerialException as error:
+        sys.exit(f"Couldn't connect to the joyride ({error}). Is it plugged in? Use --port to choose a port.")
 
 
 def describe_area(area: DrawingArea) -> str:
@@ -168,7 +184,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Draw things with the joyride via the claude CLI")
     parser.add_argument("--port", help="serial port of the joyride (default: auto-detect)")
     arguments = parser.parse_args()
-    run(Session(port=open_port(arguments.port), area=load_area()))
+    run(Session(port=connect(arguments.port), area=load_area()))
 
 
 if __name__ == "__main__":

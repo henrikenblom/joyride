@@ -35,3 +35,38 @@ def test_stream_times_out_without_response():
     result, message = stream_commands(FakePort([]), ["BEGIN"])
     assert result == StreamResult.ERROR
     assert message
+
+
+import pytest
+import serial
+
+from tools.joyride_draw.link import ReconnectingPort
+
+
+class UnpluggedPort(FakePort):
+    def __init__(self):
+        super().__init__([])
+        self.closed = False
+
+    def write(self, data: bytes):
+        raise serial.SerialException("write failed: [Errno 6] Device not configured")
+
+    def close(self):
+        self.closed = True
+
+
+def test_reconnecting_port_reopens_after_unplug():
+    unplugged = UnpluggedPort()
+    replugged = FakePort([b"ok\n"])
+    ports = iter([unplugged, replugged])
+    port = ReconnectingPort(lambda: next(ports))
+    assert stream_commands(port, ["BEGIN 1 2 3 4"]) == (StreamResult.DONE, "")
+    assert unplugged.closed
+    assert replugged.written == [b"BEGIN 1 2 3 4\n"]
+
+
+def test_reconnecting_port_gives_up_after_one_retry():
+    ports = iter([UnpluggedPort(), UnpluggedPort()])
+    port = ReconnectingPort(lambda: next(ports))
+    with pytest.raises(serial.SerialException):
+        port.write(b"PU\n")
