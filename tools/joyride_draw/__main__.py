@@ -15,8 +15,8 @@ from .drawing import MAX_POINTS, begin_command, stroke_commands
 from .keyboard import escape_listener
 from .link import ReconnectingPort, StreamResult, find_joyride_port, query_status, send_line, stream_commands
 from .imagegen import generate_strokes
-from .palette import Patch, detect_patches, load_palette, save_palette
-from .trace import Stroke
+from .palette import Patch, detect_patches, lightness, load_palette, nearest_patch, save_palette
+from .trace import ColoredStroke, Stroke
 
 DEFAULT_SIZE = 400
 SERIAL_TIMEOUT_SECONDS = 30
@@ -37,7 +37,7 @@ STREAM_MESSAGES = {StreamResult.DONE: "Done", StreamResult.ABORTED: "Aborted"}
 @dataclass
 class Session:
     port: object
-    generate_drawing: Callable[[str], list[Stroke]] = generate_strokes
+    generate_drawing: Callable[[str, bool], list[ColoredStroke]] = generate_strokes
     locate_cursor: Callable[[], ScreenPosition] = locate_cursor
     wait_for_click: Callable[[], ScreenPosition] = wait_for_click
     save_area: Callable[[DrawingArea], None] = save_area
@@ -104,28 +104,75 @@ def placement_hint(session: Session) -> str:
     return " place the cursor at the center of the drawing"
 
 
-def draw_strokes(strokes, session: Session) -> tuple[StreamResult, str, int]:
-    drawn_points = 0
-    drawn_strokes = 0
-    placement = None
-    for stroke in strokes:
-        if drawn_points + len(stroke) > MAX_POINTS:
-            break
-        if placement is None:
-            placement = place_drawing(session)
-            result, message = stream_commands(session.port, [begin_command(placement[0])])
+ColorGroup = tuple[Patch | None, list[Stroke]]
+
+
+def color_groups(colored_strokes: list[ColoredStroke], patches: list[Patch]) -> list[ColorGroup]:
+    groups: dict[Patch | None, list[Stroke]] = {}
+    for color, stroke in colored_strokes:
+        groups.setdefault(nearest_patch(color, patches), []).append(stroke)
+    return sorted(groups.items(), key=lambda group: lightness(group[0].color) if group[0] else 0.0)
+
+
+def patch_click_commands(patch: Patch, origin: ScreenPosition) -> list[str]:
+    return ["PU", f"GO {patch.x - origin.x} {patch.y - origin.y}", "PD", "PU"]
+
+
+class DrawingRun:
+    def __init__(self, session: Session):
+        self.session = session
+        self.placement = None
+        self.drawn_points = 0
+        self.drawn_strokes = 0
+
+    def begin(self) -> tuple[StreamResult, str]:
+        if self.placement is not None:
+            return StreamResult.DONE, ""
+        self.placement = place_drawing(self.session)
+        return stream_commands(self.session.port, [begin_command(self.placement[0])])
+
+    def select(self, patch: Patch | None) -> tuple[StreamResult, str]:
+        if patch is None:
+            return StreamResult.DONE, ""
+        return stream_commands(self.session.port, patch_click_commands(patch, self.placement[0]))
+
+    def draw_stroke(self, stroke: Stroke) -> tuple[StreamResult, str]:
+        _, width, height = self.placement
+        result, message = stream_commands(self.session.port, stroke_commands(stroke, width, height))
+        if result == StreamResult.DONE:
+            self.drawn_points += len(stroke)
+            self.drawn_strokes += 1
+        return result, message
+
+    def draw_group(self, patch: Patch | None, strokes: list[Stroke]) -> tuple[StreamResult, str, bool]:
+        for step in (self.begin, lambda: self.select(patch)):
+            result, message = step()
             if result != StreamResult.DONE:
-                return result, message, drawn_strokes
-        _, width, height = placement
-        result, message = stream_commands(session.port, stroke_commands(stroke, width, height))
+                return result, message, False
+        for stroke in strokes:
+            if self.drawn_points + len(stroke) > MAX_POINTS:
+                return StreamResult.DONE, "", False
+            result, message = self.draw_stroke(stroke)
+            if result != StreamResult.DONE:
+                return result, message, False
+        return StreamResult.DONE, "", True
+
+    def finish(self) -> tuple[StreamResult, str, int]:
+        if self.placement is None:
+            return StreamResult.DONE, "", 0
+        result, message = stream_commands(self.session.port, ["END"])
+        return result, message, self.drawn_strokes
+
+
+def draw_strokes(groups: list[ColorGroup], session: Session) -> tuple[StreamResult, str, int]:
+    drawing_run = DrawingRun(session)
+    for patch, strokes in groups:
+        result, message, keep_going = drawing_run.draw_group(patch, strokes)
         if result != StreamResult.DONE:
-            return result, message, drawn_strokes
-        drawn_points += len(stroke)
-        drawn_strokes += 1
-    if placement is None:
-        return StreamResult.DONE, "", 0
-    result, message = stream_commands(session.port, ["END"])
-    return result, message, drawn_strokes
+            return result, message, drawing_run.drawn_strokes
+        if not keep_going:
+            break
+    return drawing_run.finish()
 
 
 class Announcer:
@@ -179,7 +226,7 @@ def draw_generated(drawing: Future, session: Session) -> str:
     strokes = drawing.result()
     if not strokes:
         return "Couldn't trace a drawing from the image"
-    result, message, _ = draw_strokes(strokes, session)
+    result, message, _ = draw_strokes(color_groups(strokes, session.palette), session)
     return STREAM_MESSAGES.get(result, f"Error: {message}")
 
 
@@ -188,7 +235,7 @@ def handle_draw(subject: str, session: Session) -> str:
         return "Usage: draw <thing>"
     print(f"Drawing {subject}...{placement_hint(session)}")
     executor = ThreadPoolExecutor(max_workers=1)
-    drawing = executor.submit(session.generate_drawing, subject)
+    drawing = executor.submit(session.generate_drawing, subject, bool(session.palette))
     executor.shutdown(wait=False)
     try:
         return draw_generated(drawing, session)

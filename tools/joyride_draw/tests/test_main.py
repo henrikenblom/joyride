@@ -2,6 +2,7 @@ from contextlib import nullcontext
 
 from tools.joyride_draw.__main__ import Session, handle_input
 from tools.joyride_draw.cursor import CursorError, ScreenPosition
+from tools.joyride_draw.palette import Patch
 from tools.joyride_draw.tests.test_link import FakePort
 
 CONTROL_COMMANDS = (b"STATUS\n", b"ARM\n", b"DISARM\n")
@@ -33,15 +34,18 @@ class FakeBoard:
         return [line for line in self.written if line not in CONTROL_COMMANDS]
 
 
-DRAWING = [[(-100, 0), (100, 0)]]
+BLACK = (0, 0, 0)
+DRAWING = [(BLACK, [(-100, 0), (100, 0)])]
 
 
 def make_session(drawings=(), port=None, escape_after=None):
     remaining = list(drawings)
+    generated_colored = []
     subjects = []
 
-    def fake_generate(subject):
+    def fake_generate(subject, colored):
         subjects.append(subject)
+        generated_colored.append(colored)
         drawing = remaining.pop(0)
         if isinstance(drawing, Exception):
             raise drawing
@@ -58,6 +62,7 @@ def make_session(drawings=(), port=None, escape_after=None):
                       save_area=lambda area: None,
                       sleep=lambda seconds: None,
                       listen_for_escape=lambda: nullcontext(escape_pressed))
+    session.generated_colored = generated_colored
     return session, subjects
 
 
@@ -83,7 +88,7 @@ def test_draw_streams_strokes_between_begin_and_end():
 
 
 def test_draw_stops_at_point_limit():
-    session, _ = make_session([[[(0, 0), (1, 1)]] * 1500])
+    session, _ = make_session([[(BLACK, [(0, 0), (1, 1)])] * 1500])
     handle_input("draw: balloon", session)
     gos = [line for line in session.port.written if line.startswith(b"GO")]
     assert len(gos) == 2500
@@ -290,3 +295,48 @@ def test_palette_command_hints_at_screen_recording_permission():
 def test_usage_mentions_palette():
     session, _ = make_session()
     assert "palette" in handle_input("hello", session)
+
+
+RED_PATCH = Patch((200, 30, 30), 1500, 300)
+DARK_PATCH = Patch((10, 10, 10), 1400, 300)
+COLORED_DRAWING = [
+    ((210, 40, 30), [(0, 0), (10, 0)]),
+    ((5, 5, 5), [(0, 10), (10, 10)]),
+    ((190, 20, 20), [(0, 20), (10, 20)]),
+]
+
+
+def test_selects_each_palette_color_once_darkest_first():
+    session, _ = make_session([COLORED_DRAWING])
+    session.palette = [RED_PATCH, DARK_PATCH]
+    assert handle_input("draw balloon", session) == "Done"
+    lines = session.port.drawing_lines()
+    click_dark = [b"PU\n", b"GO 1300 100\n", b"PD\n", b"PU\n"]
+    click_red = [b"PU\n", b"GO 1400 100\n", b"PD\n", b"PU\n"]
+    dark_at = next(i for i in range(len(lines)) if lines[i:i + 4] == click_dark)
+    red_at = next(i for i in range(len(lines)) if lines[i:i + 4] == click_red)
+    assert dark_at < red_at
+    assert lines.count(b"GO 1400 100\n") == 1
+    after_red = lines[red_at + 4:]
+    assert after_red.count(b"PD\n") == 2
+
+
+def test_asks_for_colored_image_only_with_a_palette():
+    session, _ = make_session([DRAWING, DRAWING])
+    handle_input("draw balloon", session)
+    session.palette = [RED_PATCH, DARK_PATCH]
+    handle_input("draw balloon", session)
+    assert session.generated_colored == [False, True]
+
+
+def test_no_palette_means_no_color_clicks():
+    session, _ = make_session([COLORED_DRAWING])
+    handle_input("draw balloon", session)
+    assert session.port.drawing_lines().count(b"PD\n") == 3
+
+
+def test_abort_during_color_click():
+    board = FakeBoard(drawing_responses=[b"ok\n", b"ok\n", b"aborted\n"])
+    session, _ = make_session([COLORED_DRAWING], port=board)
+    session.palette = [RED_PATCH, DARK_PATCH]
+    assert handle_input("draw balloon", session) == "Aborted"

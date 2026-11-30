@@ -45,6 +45,8 @@ After `draw <thing>`, the tool starts generating the image right away (one Gemin
 
 `calibrate` asks you to click the top-left and then the bottom-right corner of the drawing area (e.g. the skribbl canvas). After that, drawings are centered in that area and scaled to fit it, with a small margin, and the cursor position no longer matters. `size` still caps the drawing if it's smaller than the area. The calibration is saved in `~/.config/joyride/calibration.json` and reused the next time you start the tool; run `calibrate` again to change it. After `draw <thing>`, place the cursor where the center of the drawing should be before pressing ▶.
 
+`palette` adds color. Click the top-left and then the bottom-right corner of the paint program's color palette (skribbl.io and jspaint both have one). The tool takes a screenshot of that area, finds the color patches and saves them in `~/.config/joyride/palette.json`. The first time, macOS asks you to allow your terminal under Screen Recording. With a palette saved, Gemini draws colored lines, each stroke is matched to the closest palette color, and the joyride clicks each color's patch once before drawing its strokes, darkest color first. Without a palette, drawings use whatever color is selected.
+
 #### Serial protocol
 
 Commands are line-based and case-insensitive. Every line gets exactly one response, sent once the command has finished: `ok`, `err <reason>` or `aborted`. Coordinates are screen points relative to the origin given to `BEGIN`; +x is right, +y is down.

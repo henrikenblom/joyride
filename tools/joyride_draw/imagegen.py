@@ -6,7 +6,7 @@ from google import genai
 from google.genai import errors, types
 from PIL import Image
 
-from .trace import Stroke, image_to_strokes
+from .trace import ColoredStroke, image_to_colored_strokes
 
 API_KEY_FILE = Path.home() / ".config" / "joyride" / "gemini_api_key"
 IMAGE_MODEL = "gemini-3.1-flash-lite-image"
@@ -15,6 +15,11 @@ LINE_ART_PROMPT = (
     "A simple black line drawing of {subject}, like a skilled player's doodle in a drawing guessing game. "
     "Thin, uniform black outlines on a pure white background. No shading, no fill, no gray, no color, no text. "
     "One centered subject with its most recognizable features, few clean lines."
+)
+COLOR_LINE_ART_PROMPT = (
+    "A simple line drawing of {subject} with colored lines, like a skilled player's doodle in a drawing guessing game. "
+    "Thin, uniform outlines in a few bold, flat colors that match the subject, on a pure white background. "
+    "No fill, no shading, no gradients, no text. One centered subject with its most recognizable features, few clean lines."
 )
 
 
@@ -31,12 +36,17 @@ def load_api_key(path: Path = API_KEY_FILE) -> str:
     return key
 
 
-def generate_line_art(subject: str, model: str = IMAGE_MODEL) -> Image.Image:
+def line_art_prompt(subject: str, colored: bool) -> str:
+    template = COLOR_LINE_ART_PROMPT if colored else LINE_ART_PROMPT
+    return template.format(subject=subject)
+
+
+def generate_line_art(subject: str, colored: bool, model: str = IMAGE_MODEL) -> Image.Image:
     client = genai.Client(api_key=load_api_key())
     try:
         response = client.models.generate_content(
             model=model,
-            contents=[LINE_ART_PROMPT.format(subject=subject)],
+            contents=[line_art_prompt(subject, colored)],
             config=types.GenerateContentConfig(
                 response_modalities=["TEXT", "IMAGE"],
                 image_config=types.ImageConfig(aspect_ratio="1:1"),
@@ -55,7 +65,7 @@ def save_image(image: Image.Image, path: Path) -> None:
     image.save(path)
 
 
-def generate_strokes(subject: str) -> list[Stroke]:
-    image = generate_line_art(subject)
+def generate_strokes(subject: str, colored: bool) -> list[ColoredStroke]:
+    image = generate_line_art(subject, colored)
     save_image(image, LAST_IMAGE_FILE)
-    return image_to_strokes(image)
+    return image_to_colored_strokes(image)

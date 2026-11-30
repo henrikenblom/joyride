@@ -63,6 +63,10 @@ def lab(color: Color) -> np.ndarray:
     return rgb2lab(np.array([[color]], dtype=np.float64) / 255)[0, 0]
 
 
+def lightness(color: Color) -> float:
+    return float(lab(color)[0])
+
+
 def nearest_patch(color: Color, patches: list[Patch]) -> Patch | None:
     candidates = [patch for patch in patches if lab(patch.color)[0] <= WHITE_LIGHTNESS]
     if not candidates:
