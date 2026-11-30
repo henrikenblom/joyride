@@ -6,6 +6,7 @@
 #include "clsPCA9555.h"
 #include "Wire.h"
 #include "logo.h"
+#include "DrawSession.h"
 
 constexpr int SCREEN_WIDTH = 128;
 constexpr int SCREEN_HEIGHT = 32;
@@ -24,6 +25,10 @@ constexpr uint8_t MOUSE_SPEED_LEVEL_MIN = 1;
 constexpr uint8_t MOUSE_SPEED_LEVEL_MAX = 9;
 constexpr uint8_t MOUSE_SPEED_LEVEL_DEFAULT = 5;
 constexpr unsigned long SETTINGS_SAVE_DELAY_MILLIS = 3000;
+constexpr uint8_t DRAW_MAX_STEP = 2;
+constexpr unsigned long DRAW_IDLE_PEN_TIMEOUT_MILLIS = 2000;
+constexpr size_t SERIAL_LINE_MAX = 64;
+constexpr unsigned long SERIAL_BAUD_RATE = 115200;
 constexpr uint16_t DOWN_MASK = 0b0000000000000100;
 constexpr uint16_t FIRE_MASK = 0b0000000000000010;
 constexpr uint16_t SWITCH3_MASK = 0b0000001000000000;
@@ -44,7 +49,8 @@ enum Mode {
     GAMEPAD = 1,
     BOOT_KEYBOARD = 2,
     MOUSE = 3,
-    MODE_COUNT = 4
+    DRAW = 4,
+    MODE_COUNT = 5
 };
 
 struct Settings {
@@ -54,6 +60,25 @@ struct Settings {
 };
 
 FlashStorage(settingsStorage, Settings);
+
+class BootMouseDrawOutput : public DrawOutput {
+public:
+    void move(const int8_t deltaX, const int8_t deltaY) override {
+        BootMouse.move(deltaX, deltaY);
+    }
+
+    void setPen(const bool down) override {
+        if (down) {
+            BootMouse.press(MOUSE_LEFT);
+        } else {
+            BootMouse.release(MOUSE_LEFT);
+        }
+    }
+
+    void respond(const char *response) override {
+        SerialUSB.println(response);
+    }
+};
 
 struct Point {
     int16_t x;
@@ -91,6 +116,13 @@ unsigned long lastDirectionHeldTime = 0;
 uint8_t mouseSpeedLevel = MOUSE_SPEED_LEVEL_DEFAULT;
 float mouseRemainderX = 0.0f;
 float mouseRemainderY = 0.0f;
+BootMouseDrawOutput drawOutput;
+DrawSession drawSession(drawOutput, DRAW_MAX_STEP, DRAW_IDLE_PEN_TIMEOUT_MILLIS);
+unsigned long lastDrawTickTime = 0;
+DrawState lastShownDrawState = DrawState::IDLE;
+char serialLine[SERIAL_LINE_MAX];
+size_t serialLineLength = 0;
+bool serialLineOverflowed = false;
 bool settingsSavePending = false;
 unsigned long settingsChangedTime = 0;
 
@@ -183,12 +215,21 @@ void drawFireButton(const int16_t centerX,
     }
 }
 
+const char *getDrawStateText() {
+    switch (drawSession.state()) {
+        case DrawState::DRAWING: return "drawing";
+        case DrawState::ABORTED: return "aborted";
+        default: return "idle";
+    }
+}
+
 const char *getModeText() {
     switch (currentMode) {
         case KEYBOARD: return "Keyboard";
         case GAMEPAD: return "Gamepad";
         case BOOT_KEYBOARD: return "Boot KB";
         case MOUSE: return "Mouse";
+        case DRAW: return "Draw";
         default: return "Unknown";
     }
 }
@@ -259,6 +300,10 @@ void updateDisplay() {
     if (currentMode == MOUSE) {
         display.print(" x");
         display.print(mouseSpeedLevel);
+    }
+    if (currentMode == DRAW) {
+        display.print(" ");
+        display.print(getDrawStateText());
     }
     display.println();
 
@@ -344,13 +389,18 @@ void loadSettings() {
     if (!settings.valid) {
         return;
     }
-    currentMode = settings.mode;
+    if (settings.mode < MODE_COUNT) {
+        currentMode = settings.mode;
+    }
     if (isValidMouseSpeedLevel(settings.mouseSpeedLevel)) {
         mouseSpeedLevel = settings.mouseSpeedLevel;
     }
 }
 
 void toggleMode() {
+    if (currentMode == DRAW) {
+        drawSession.reset();
+    }
     currentMode = static_cast<Mode>((currentMode + 1) % MODE_COUNT);
     saveSettings();
 }
@@ -377,6 +427,12 @@ void handleMouseSpeedButtons() {
     }
     if (wasJustPressed(SPEED_DOWN_MASK)) {
         changeMouseSpeedLevel(-1);
+    }
+}
+
+void handleDrawAbortButton() {
+    if (currentMode == DRAW && wasJustPressed(SPEED_DOWN_MASK)) {
+        drawSession.abort();
     }
 }
 
@@ -619,6 +675,7 @@ void processInput(const uint16_t hardwareInput) {
 
     handleModeSwitch();
     handleMouseSpeedButtons();
+    handleDrawAbortButton();
     handleSwitch3();
     handleUpDoubleTap();
     handleDownDoubleTap();
@@ -711,7 +768,7 @@ bool initializeDisplay() {
 }
 
 void setup() {
-    SerialUSB.begin(115200);
+    SerialUSB.begin(SERIAL_BAUD_RATE);
     loadSettings();
     if (currentMode == BOOT_KEYBOARD) {
         BootKeyboard.begin();
@@ -735,26 +792,71 @@ void setup() {
     lastInputActivityTime = millis();
 }
 
-void echoSerial() {
-    static String line;
+void respondToOverflowedLine() {
+    serialLineOverflowed = false;
+    serialLineLength = 0;
+    SerialUSB.println("err bad command");
+}
+
+bool readSerialLine() {
     while (SerialUSB.available()) {
-        const char c = static_cast<char>(SerialUSB.read());
-        if (c == '\n') {
-            SerialUSB.print("echo ");
-            SerialUSB.println(line);
-            line = "";
-        } else if (c != '\r') {
-            line += c;
+        const char received = static_cast<char>(SerialUSB.read());
+        if (received == '\n') {
+            if (serialLineOverflowed) {
+                respondToOverflowedLine();
+                continue;
+            }
+            serialLine[serialLineLength] = '\0';
+            serialLineLength = 0;
+            return true;
         }
+        if (received == '\r') {
+            continue;
+        }
+        if (serialLineLength == SERIAL_LINE_MAX - 1) {
+            serialLineOverflowed = true;
+        } else if (!serialLineOverflowed) {
+            serialLine[serialLineLength++] = received;
+        }
+    }
+    return false;
+}
+
+void handleSerial() {
+    if (drawSession.isBusy() || !readSerialLine()) {
+        return;
+    }
+    if (currentMode == DRAW) {
+        drawSession.submitLine(serialLine, millis());
+    } else {
+        SerialUSB.println("err not in draw mode");
+    }
+}
+
+void tickDrawSession() {
+    if (currentMode != DRAW || millis() - lastDrawTickTime < MOUSE_MOVE_INTERVAL_MILLIS) {
+        return;
+    }
+    lastDrawTickTime = millis();
+    drawSession.tick(lastDrawTickTime);
+}
+
+void refreshDisplayOnDrawStateChange() {
+    const DrawState drawState = drawSession.state();
+    if (currentMode == DRAW && drawState != lastShownDrawState) {
+        lastShownDrawState = drawState;
+        updateDisplay();
     }
 }
 
 void loop() {
-    echoSerial();
+    handleSerial();
+    tickDrawSession();
     if (!displayUpdatedAtLeastOnce && millis() - loopStartTime >= 2000) {
         updateDisplay();
         displayUpdatedAtLeastOnce = true;
     }
     readPins();
     savePendingSettings();
+    refreshDisplayOnDrawStateChange();
 }
