@@ -7,18 +7,22 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Callable
 
+import numpy as np
 import serial
 
 from .calibration import CalibrationError, DrawingArea, area_from_corners, load_area, place_in_area, save_area
 from .completion import enable_line_editing
 from .cursor import CaptureError, CursorError, ScreenPosition, capture_region, locate_cursor, wait_for_click
-from .drawing import MAX_POINTS, begin_command, stroke_commands
+from .drawing import GRID_LIMIT, MAX_POINTS, begin_command, grid_scale, stroke_commands
 from .keyboard import escape_listener
 from .link import ReconnectingPort, StreamResult, find_joyride_port, query_status, send_line, stream_commands
-from .imagegen import generate_strokes
-from .palette import (Patch, detect_patches, lightness, load_palette, nearest_patch, relocate_palette, save_palette,
+from .filling import (BRUSH_KEY, BUCKET_KEY, click_commands, drawing_region, flooded_region, is_fillable_seed,
+                      key_command, matches_source)
+from .imagegen import Style, generate_drawing
+from .mode import MODES, PLAIN, SKRIBBLIO, load_mode, save_mode
+from .palette import (Patch, detect_patches, is_white, lab, lightness, load_palette, nearest_patch, relocate_palette, save_palette,
                       search_region)
-from .trace import ColoredStroke, Stroke
+from .trace import Color, ColoredStroke, Drawing, Fill, SourceImage, Stroke
 
 DEFAULT_SIZE = 400
 SERIAL_TIMEOUT_SECONDS = 30
@@ -27,8 +31,9 @@ DRAW_MODE_PROMPT = "Switch the joyride to Draw mode... (Esc to cancel)"
 PLAY_PROMPT = "Press ▶ on the joyride to start drawing... (Esc to cancel)"
 CANCELLED = "Cancelled"
 ABORTED = "Aborted"
-USAGE = "Commands: 'draw <thing>', 'size <width> <height>', 'calibrate', 'palette', 'quit'"
+USAGE = "Commands: 'draw <thing>', 'size <width> <height>', 'calibrate', 'palette', 'mode plain|skribblio', 'quit'"
 MIN_PALETTE_PATCHES = 2
+MAX_REGION_SAMPLES = 4000
 PALETTE_NOT_FOUND = ("Couldn't find the palette's color patches. Click its top-left and bottom-right corners again. "
                      "If it keeps failing, allow your terminal under Screen Recording in System Settings > Privacy & Security.")
 COMMAND_PATTERN = re.compile(r"^(?P<command>[A-Za-z]+)\s*:?\s*(?P<argument>.*)$")
@@ -39,7 +44,7 @@ STREAM_MESSAGES = {StreamResult.DONE: "Done", StreamResult.ABORTED: "Aborted"}
 @dataclass
 class Session:
     port: object
-    generate_drawing: Callable[[str, bool], list[ColoredStroke]] = generate_strokes
+    generate_drawing: Callable[[str, Style, tuple[Color, ...]], Drawing] = generate_drawing
     locate_cursor: Callable[[], ScreenPosition] = locate_cursor
     wait_for_click: Callable[[], ScreenPosition] = wait_for_click
     save_area: Callable[[DrawingArea], None] = save_area
@@ -47,9 +52,11 @@ class Session:
     listen_for_escape: Callable[[], AbstractContextManager[Callable[[], bool]]] = escape_listener
     capture_region: Callable[[int, int, int, int], object] = capture_region
     save_palette: Callable[[list[Patch]], None] = save_palette
+    save_mode: Callable[[str], None] = save_mode
     size: tuple[int, int] | None = None
     area: DrawingArea | None = None
     palette: list[Patch] = field(default_factory=list)
+    mode: str = PLAIN
 
 
 def handle_size(argument: str, session: Session) -> str:
@@ -120,7 +127,10 @@ def color_groups(colored_strokes: list[ColoredStroke], patches: list[Patch]) -> 
 
 
 def patch_click_commands(patch: Patch, origin: ScreenPosition) -> list[str]:
-    return ["PU", f"GO {patch.x - origin.x} {patch.y - origin.y}", "PD", "PU"]
+    return click_commands(patch.x - origin.x, patch.y - origin.y)
+
+
+FillTarget = tuple[Patch, Fill]
 
 
 class DrawingRun:
@@ -162,6 +172,62 @@ class DrawingRun:
                 return result, message, False
         return StreamResult.DONE, "", True
 
+    def canvas_seed(self, fill: Fill, region: tuple[int, int, int, int], pixels_per_point: float) -> tuple[int, int]:
+        origin, width, height = self.placement
+        scale = grid_scale(width, height)
+        return (round((origin.x + fill.point[0] * scale - region[0]) * pixels_per_point),
+                round((origin.y + fill.point[1] * scale - region[1]) * pixels_per_point))
+
+    def region_grid_points(self, region_mask: np.ndarray, region: tuple[int, int, int, int],
+                           pixels_per_point: float) -> np.ndarray:
+        origin, width, height = self.placement
+        scale = grid_scale(width, height)
+        rows, columns = np.nonzero(region_mask)
+        step = max(1, len(rows) // MAX_REGION_SAMPLES)
+        xs = (region[0] + columns[::step] / pixels_per_point - origin.x) / scale
+        ys = (region[1] + rows[::step] / pixels_per_point - origin.y) / scale
+        return np.column_stack([xs, ys])
+
+    def fill_targets(self, fills: list[Fill], patches: list[Patch], source: SourceImage) -> list[FillTarget]:
+        origin, width, height = self.placement
+        region = drawing_region(origin.x, origin.y, GRID_LIMIT * grid_scale(width, height))
+        try:
+            canvas = np.asarray(self.session.capture_region(*region).convert("RGB"))
+        except CaptureError:
+            return []
+        pixels_per_point = canvas.shape[1] / region[2]
+        claimed = np.zeros(canvas.shape[:2], dtype=bool)
+        targets = []
+        for fill in fills:
+            patch = nearest_patch(fill.color, patches)
+            seed = self.canvas_seed(fill, region, pixels_per_point)
+            if patch is None or not is_fillable_seed(canvas, seed) or claimed[seed[1], seed[0]]:
+                continue
+            region_mask = flooded_region(canvas, seed)
+            colors = source.colors_at(self.region_grid_points(region_mask, region, pixels_per_point))
+            if matches_source(colors, fill.color):
+                claimed |= region_mask
+                targets.append((patch, fill))
+        return targets
+
+    def fill_commands(self, targets: list[FillTarget]) -> list[str]:
+        origin, width, height = self.placement
+        scale = grid_scale(width, height)
+        commands = [key_command(BUCKET_KEY)]
+        for patch in dict.fromkeys(patch for patch, _ in targets):
+            commands += patch_click_commands(patch, origin)
+            for fill in [fill for target_patch, fill in targets if target_patch == patch]:
+                commands += click_commands(round(fill.point[0] * scale), round(fill.point[1] * scale))
+        return [*commands, key_command(BRUSH_KEY)]
+
+    def fill(self, fills: list[Fill], patches: list[Patch], source: SourceImage | None) -> tuple[StreamResult, str]:
+        if self.placement is None or not fills or source is None:
+            return StreamResult.DONE, ""
+        targets = self.fill_targets(fills, patches, source)
+        if not targets:
+            return StreamResult.DONE, ""
+        return stream_commands(self.session.port, self.fill_commands(targets))
+
     def finish(self) -> tuple[StreamResult, str, int]:
         if self.placement is None:
             return StreamResult.DONE, "", 0
@@ -169,7 +235,8 @@ class DrawingRun:
         return result, message, self.drawn_strokes
 
 
-def draw_strokes(groups: list[ColorGroup], session: Session) -> tuple[StreamResult, str, int]:
+def draw_strokes(groups: list[ColorGroup], session: Session, fills: list[Fill] = (),
+                 patches: list[Patch] = (), source: SourceImage | None = None) -> tuple[StreamResult, str, int]:
     drawing_run = DrawingRun(session)
     for patch, strokes in groups:
         result, message, keep_going = drawing_run.draw_group(patch, strokes)
@@ -177,6 +244,9 @@ def draw_strokes(groups: list[ColorGroup], session: Session) -> tuple[StreamResu
             return result, message, drawing_run.drawn_strokes
         if not keep_going:
             break
+    result, message = drawing_run.fill(list(fills), list(patches), source)
+    if result != StreamResult.DONE:
+        return result, message, drawing_run.drawn_strokes
     return drawing_run.finish()
 
 
@@ -246,11 +316,34 @@ def draw_generated(drawing: Future, session: Session) -> str:
     stop_reason = wait_for_drawing_and_play(drawing, session)
     if stop_reason is not None:
         return stop_reason
-    strokes = drawing.result()
-    if not strokes:
+    traced = drawing.result()
+    if not traced.strokes:
         return "Couldn't trace a drawing from the image"
-    result, message, _ = draw_strokes(color_groups(strokes, current_palette(session)), session)
+    patches = current_palette(session)
+    fills = traced.fills if session.mode == SKRIBBLIO else []
+    result, message, _ = draw_strokes(color_groups(traced.strokes, patches), session, fills, patches, traced.source)
     return STREAM_MESSAGES.get(result, f"Error: {message}")
+
+
+def drawing_style(session: Session) -> Style:
+    if not session.palette:
+        return Style.LINES
+    if session.mode == SKRIBBLIO:
+        return Style.FILLED
+    return Style.COLORED_LINES
+
+
+def prompt_colors(session: Session) -> tuple[Color, ...]:
+    return tuple(patch.color for patch in session.palette if not is_white(lab(patch.color)))
+
+
+def handle_mode(argument: str, session: Session) -> str:
+    mode = argument.lower()
+    if mode not in MODES:
+        return f"Usage: mode {'|'.join(MODES)}"
+    session.mode = mode
+    session.save_mode(mode)
+    return f"Mode: {mode}"
 
 
 def handle_draw(subject: str, session: Session) -> str:
@@ -258,7 +351,7 @@ def handle_draw(subject: str, session: Session) -> str:
         return "Usage: draw <thing>"
     print(f"Drawing {subject}...{placement_hint(session)}")
     executor = ThreadPoolExecutor(max_workers=1)
-    drawing = executor.submit(session.generate_drawing, subject, bool(session.palette))
+    drawing = executor.submit(session.generate_drawing, subject, drawing_style(session), prompt_colors(session))
     executor.shutdown(wait=False)
     try:
         return draw_generated(drawing, session)
@@ -279,7 +372,7 @@ def handle_input(line: str, session: Session) -> str | None:
         return handle_calibrate(session)
     if command == "palette" and not argument:
         return handle_palette(session)
-    handlers = {"draw": handle_draw, "size": handle_size}
+    handlers = {"draw": handle_draw, "size": handle_size, "mode": handle_mode}
     handler = handlers.get(command)
     if handler is None:
         return USAGE
@@ -318,6 +411,7 @@ def run(session: Session) -> None:
         print(f"Using saved calibration: {describe_area(session.area)}")
     if session.palette:
         print(f"Using saved palette: {len(session.palette)} colors")
+    print(f"Mode: {session.mode}")
     while True:
         try:
             line = input("joyride> ")
@@ -334,7 +428,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Draw things with the joyride from Gemini-generated line art")
     parser.add_argument("--port", help="serial port of the joyride (default: auto-detect)")
     arguments = parser.parse_args()
-    run(Session(port=connect(arguments.port), area=load_area(), palette=load_palette()))
+    run(Session(port=connect(arguments.port), area=load_area(), palette=load_palette(), mode=load_mode()))
 
 
 if __name__ == "__main__":

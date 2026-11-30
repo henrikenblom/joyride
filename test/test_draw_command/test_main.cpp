@@ -41,6 +41,10 @@ void test_parses_dot() {
     assertCommand("dot -3 7", DrawCommandType::DOT, -3, 7);
 }
 
+void test_parses_key() {
+    assertCommand("KEY 102", DrawCommandType::KEY, 102, 0);
+}
+
 void test_tolerates_whitespace() {
     assertCommand("  GO   1  2 \r", DrawCommandType::GO, 1, 2);
 }
@@ -75,6 +79,7 @@ int main() {
     RUN_TEST(test_parses_bare_commands);
     RUN_TEST(test_parses_begin_with_origin_and_screen);
     RUN_TEST(test_parses_go);
+    RUN_TEST(test_parses_key);
     RUN_TEST(test_parses_dot);
     RUN_TEST(test_tolerates_whitespace);
     RUN_TEST(test_rejects_garbage);

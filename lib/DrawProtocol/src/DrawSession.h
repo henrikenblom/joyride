@@ -9,6 +9,7 @@ public:
     virtual ~DrawOutput() = default;
     virtual void moveTo(int16_t absoluteX, int16_t absoluteY) = 0;
     virtual void setPen(bool down) = 0;
+    virtual void tapKey(uint8_t key) = 0;
     virtual void respond(const char *response) = 0;
 };
 
@@ -26,7 +27,7 @@ public:
     DrawState state() const;
 
 private:
-    enum class ActionType { PEN_UP, PEN_DOWN, GOTO };
+    enum class ActionType { PEN_UP, PEN_DOWN, GOTO, TAP_KEY };
 
     struct Action {
         ActionType type;

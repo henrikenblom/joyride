@@ -21,6 +21,7 @@ constexpr NamedCommand NAMED_COMMANDS[] = {
     {"PD", DrawCommandType::PEN_DOWN, 0},
     {"GO", DrawCommandType::GO, 2},
     {"DOT", DrawCommandType::DOT, 2},
+    {"KEY", DrawCommandType::KEY, 1},
     {"END", DrawCommandType::END, 0},
     {"ARM", DrawCommandType::ARM, 0},
     {"DISARM", DrawCommandType::DISARM, 0},

@@ -2,7 +2,9 @@ from contextlib import nullcontext
 
 from tools.joyride_draw.__main__ import Session, handle_input
 from tools.joyride_draw.cursor import CursorError, ScreenPosition
+from tools.joyride_draw.imagegen import Style
 from tools.joyride_draw.palette import Patch
+from tools.joyride_draw.trace import Drawing, Fill
 from tools.joyride_draw.tests.test_link import FakePort
 
 CONTROL_COMMANDS = (b"STATUS\n", b"ARM\n", b"DISARM\n")
@@ -45,16 +47,20 @@ def no_screen_capture(*area):
 
 def make_session(drawings=(), port=None, escape_after=None):
     remaining = list(drawings)
-    generated_colored = []
+    generated_styles = []
+    generated_colors = []
     subjects = []
 
-    def fake_generate(subject, colored):
+    def fake_generate(subject, style, colors=()):
         subjects.append(subject)
-        generated_colored.append(colored)
+        generated_styles.append(style)
+        generated_colors.append(colors)
         drawing = remaining.pop(0)
         if isinstance(drawing, Exception):
             raise drawing
-        return drawing
+        if isinstance(drawing, Drawing):
+            return drawing
+        return Drawing(drawing, [])
 
     escape_checks = []
 
@@ -65,10 +71,12 @@ def make_session(drawings=(), port=None, escape_after=None):
     session = Session(generate_drawing=fake_generate, port=port or FakeBoard(),
                       locate_cursor=lambda: ScreenPosition(x=100, y=200, width=3440, height=1440),
                       save_area=lambda area: None,
+                      save_mode=lambda mode: None,
                       sleep=lambda seconds: None,
                       capture_region=no_screen_capture,
                       listen_for_escape=lambda: nullcontext(escape_pressed))
-    session.generated_colored = generated_colored
+    session.generated_styles = generated_styles
+    session.generated_colors = generated_colors
     return session, subjects
 
 
@@ -332,7 +340,7 @@ def test_asks_for_colored_image_only_with_a_palette():
     handle_input("draw balloon", session)
     session.palette = [RED_PATCH, DARK_PATCH]
     handle_input("draw balloon", session)
-    assert session.generated_colored == [False, True]
+    assert session.generated_styles == [Style.LINES, Style.COLORED_LINES]
 
 
 def test_no_palette_means_no_color_clicks():
@@ -421,10 +429,110 @@ def test_slow_refusal_is_reported_before_asking_for_play():
     board = FakeBoard(statuses=["draw started"])
     session, _ = make_session(port=board)
 
-    def slow_refusal(subject, colored):
+    def slow_refusal(subject, style, colors=()):
         time.sleep(0.2)
         raise ImageGenerationError("Gemini returned no image")
 
     session.generate_drawing = slow_refusal
     assert handle_input("draw balloon", session) == "Gemini returned no image"
     assert b"ARM\n" not in board.written
+
+
+def test_mode_command_switches_and_saves():
+    session, _ = make_session()
+    saved = []
+    session.save_mode = saved.append
+    assert "skribblio" in handle_input("mode skribblio", session)
+    assert session.mode == "skribblio"
+    assert saved == ["skribblio"]
+    handle_input("mode plain", session)
+    assert session.mode == "plain"
+
+
+def test_unknown_mode_is_rejected():
+    session, _ = make_session()
+    message = handle_input("mode paint", session)
+    assert "plain" in message and "skribblio" in message
+    assert session.mode == "plain"
+
+
+def test_usage_mentions_mode():
+    session, _ = make_session()
+    assert "mode" in handle_input("hello", session)
+
+
+def test_skribblio_mode_asks_for_filled_images_when_there_is_a_palette():
+    session, _ = make_session([DRAWING, DRAWING])
+    session.mode = "skribblio"
+    handle_input("draw balloon", session)
+    session.palette = [RED_PATCH, DARK_PATCH]
+    handle_input("draw balloon", session)
+    assert session.generated_styles == [Style.LINES, Style.FILLED]
+
+
+def canvas_capture(square_points):
+    from PIL import Image, ImageDraw
+    half = square_points // 2
+
+    def capture(left, top, width, height):
+        image = Image.new("RGB", (width, height), "white")
+        center_x, center_y = 400 - left, 400 - top
+        ImageDraw.Draw(image).rectangle([center_x - half, center_y - half, center_x + half, center_y + half],
+                                        outline="black", width=3)
+        return image
+
+    return capture
+
+
+class RedSquareSource:
+    def colors_at(self, grid_points):
+        import numpy as np
+        inside = (np.abs(grid_points) < 50).all(axis=1)
+        colors = np.full((len(grid_points), 3), 255, dtype=np.uint8)
+        colors[inside] = (210, 40, 30)
+        return colors
+
+
+FILLED_DRAWING = Drawing([((5, 5, 5), [(-50, -50), (50, -50), (50, 50), (-50, 50), (-50, -50)])],
+                         [Fill((210, 40, 30), (0.0, 0.0), 100.0 * 100.0)], RedSquareSource())
+
+
+def fill_session(capture):
+    session, _ = make_session([FILLED_DRAWING])
+    session.mode = "skribblio"
+    session.palette = [RED_PATCH, DARK_PATCH]
+    session.size = (200, 200)
+    session.locate_cursor = lambda: ScreenPosition(x=400, y=400, width=3440, height=1440)
+    session.capture_region = capture
+    return session
+
+
+def test_skribblio_mode_fills_closed_areas_with_the_bucket():
+    session = fill_session(canvas_capture(100))
+    assert handle_input("draw balloon", session) == "Done"
+    lines = session.port.drawing_lines()
+    bucket_at = lines.index(b"KEY 102\n")
+    assert lines[bucket_at + 1:bucket_at + 9] == [b"PU\n", b"GO 1100 -100\n", b"PD\n", b"PU\n",
+                                                  b"PU\n", b"GO 0 0\n", b"PD\n", b"PU\n"]
+    assert lines[bucket_at + 9] == b"KEY 98\n"
+
+
+def test_leaking_area_is_not_filled():
+    session = fill_session(lambda left, top, width, height: __import__("PIL.Image").Image.new("RGB", (width, height), "white"))
+    assert handle_input("draw balloon", session) == "Done"
+    assert not any(line.startswith(b"KEY") for line in session.port.drawing_lines())
+
+
+def test_plain_mode_never_fills():
+    session = fill_session(canvas_capture(100))
+    session.mode = "plain"
+    handle_input("draw balloon", session)
+    assert not any(line.startswith(b"KEY") for line in session.port.drawing_lines())
+
+
+def test_palette_colors_except_white_are_sent_with_the_prompt():
+    session, _ = make_session([DRAWING, DRAWING])
+    handle_input("draw balloon", session)
+    session.palette = [Patch((255, 255, 255), 1300, 300), RED_PATCH, DARK_PATCH]
+    handle_input("draw balloon", session)
+    assert session.generated_colors == [(), ((200, 30, 30), (10, 10, 10))]

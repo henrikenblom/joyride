@@ -1,6 +1,6 @@
 import readline
 
-COMMANDS = ("calibrate", "draw", "palette", "quit", "size")
+COMMANDS = ("calibrate", "draw", "mode", "palette", "quit", "size")
 
 
 def command_matches(text: str) -> list[str]:

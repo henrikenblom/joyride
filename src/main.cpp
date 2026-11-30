@@ -83,6 +83,10 @@ public:
         }
     }
 
+    void tapKey(const uint8_t key) override {
+        Keyboard.write(key);
+    }
+
     void respond(const char *response) override {
         SerialUSB.println(response);
     }

@@ -4,7 +4,7 @@ import pytest
 
 from PIL import Image, ImageDraw
 
-from tools.joyride_draw.trace import image_to_strokes, order_strokes, simplify
+from tools.joyride_draw.trace import image_to_colored_strokes, image_to_strokes, order_strokes, simplify
 
 
 def blank(size=400):
@@ -37,12 +37,13 @@ def test_circle_becomes_closed_round_stroke():
     assert len(stroke) >= 12
 
 
-def test_thick_line_is_traced_once_along_its_center():
+def test_very_thick_line_is_drawn_as_its_outline():
     image = blank()
     ImageDraw.Draw(image).line([(200, 50), (200, 350)], fill="black", width=30)
-    strokes = image_to_strokes(image)
-    assert len(strokes) == 1
-    assert all(abs(x) < 10 for x, _ in strokes[0])
+    segments = [(a, b) for stroke in image_to_strokes(image) for a, b in zip(stroke, stroke[1:])]
+    long_sides = [(a, b) for a, b in segments if abs(b[1] - a[1]) > 100]
+    assert len(long_sides) == 2
+    assert all(abs(a[0]) > 5 and abs(b[0]) > 5 for a, b in long_sides)
 
 
 def test_drawing_keeps_aspect_ratio_and_is_centered():
@@ -187,3 +188,106 @@ def test_short_pieces_between_junctions_are_kept():
     lattice_points = [point for stroke in strokes for point in stroke if 0 <= point[0] <= 10 and point[1] < 5]
     assert len(lattice_points) >= 20
     assert len(strokes) <= 10
+
+
+def test_filled_shape_is_drawn_as_its_outline():
+    from PIL import ImageDraw
+    image = Image.new("RGB", (1024, 1024), "white")
+    ImageDraw.Draw(image).rectangle([312, 312, 712, 712], fill=(130, 130, 130), outline=(0, 0, 0), width=5)
+    points = [point for _, stroke in image_to_colored_strokes(image) for point in stroke]
+    assert points
+    near_edge = [point for point in points if max(abs(point[0]), abs(point[1])) > 30]
+    assert len(near_edge) == len(points)
+
+
+def filled_square_image():
+    image = Image.new("RGB", (1024, 1024), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([212, 212, 612, 612], fill=(230, 60, 40), outline=(0, 0, 0), width=6)
+    draw.line([(700, 200), (900, 800)], fill=(0, 0, 0), width=6)
+    return image
+
+
+def test_filled_area_becomes_a_fill_with_its_color_and_an_inside_point():
+    from tools.joyride_draw.trace import image_to_drawing
+    drawing = image_to_drawing(filled_square_image())
+    assert len(drawing.fills) == 1
+    fill = drawing.fills[0]
+    assert all(abs(channel - expected) < 25 for channel, expected in zip(fill.color, (230, 60, 40)))
+    points = [point for _, stroke in drawing.strokes for point in stroke]
+    left, right = min(x for x, _ in points), max(x for x, _ in points)
+    top = min(y for _, y in points)
+    pixels_per_grid = (900 - 209) / (right - left)
+    square_center = (left + (412 - 209) / pixels_per_grid, top + (412 - 197) / pixels_per_grid)
+    assert math.dist(fill.point, square_center) < 15
+    square_area = (400 / pixels_per_grid) ** 2
+    assert 0.7 < fill.area / square_area < 1.1
+
+
+def test_line_art_has_no_fills():
+    from tools.joyride_draw.trace import image_to_drawing
+    image = blank(1024)
+    ImageDraw.Draw(image).ellipse([128, 128, 896, 896], outline="black", width=8)
+    assert image_to_drawing(image).fills == []
+
+
+def test_source_colors_are_looked_up_at_grid_points():
+    import numpy as np
+    from tools.joyride_draw.trace import image_to_drawing
+    drawing = image_to_drawing(filled_square_image())
+    fill = drawing.fills[0]
+    colors = drawing.source.colors_at(np.array([fill.point, (500.0, 500.0)]))
+    assert all(abs(int(channel) - expected) < 25 for channel, expected in zip(colors[0], (230, 60, 40)))
+    assert tuple(colors[1]) == (255, 255, 255)
+
+
+def test_saturated_red_area_is_a_fill_not_a_dark_line():
+    from tools.joyride_draw.trace import image_to_drawing
+    image = Image.new("RGB", (1024, 1024), "white")
+    ImageDraw.Draw(image).rectangle([312, 312, 712, 712], fill=(220, 40, 30), outline=(0, 0, 0), width=6)
+    fills = image_to_drawing(image).fills
+    assert len(fills) == 1
+    assert fills[0].color[0] > 180
+
+
+def test_dark_brown_area_is_a_fill_not_a_dark_line():
+    from tools.joyride_draw.trace import image_to_drawing
+    image = Image.new("RGB", (1024, 1024), "white")
+    ImageDraw.Draw(image).rectangle([312, 312, 712, 712], fill=(96, 40, 13), outline=(20, 15, 10), width=6)
+    assert len(image_to_drawing(image).fills) == 1
+
+
+def test_edge_without_dark_outline_is_drawn_in_the_fill_color():
+    from tools.joyride_draw.trace import image_to_drawing
+    image = Image.new("RGB", (1024, 1024), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([312, 312, 712, 712], fill=(160, 80, 50))
+    draw.line([(312, 712), (712, 712)], fill=(0, 0, 0), width=8)
+    draw.line([(312, 312), (312, 712)], fill=(0, 0, 0), width=8)
+    draw.line([(712, 312), (712, 712)], fill=(0, 0, 0), width=8)
+    strokes = image_to_drawing(image).strokes
+    top = [(color, stroke) for color, stroke in strokes if all(y < -90 for _, y in stroke)]
+    assert len(top) == 1
+    color, stroke = top[0]
+    assert color[0] > 100
+    assert max(x for x, _ in stroke) - min(x for x, _ in stroke) > 150
+
+
+def test_navy_outline_is_a_dark_line():
+    from tools.joyride_draw.trace import image_to_drawing
+    image = Image.new("RGB", (1024, 1024), "white")
+    ImageDraw.Draw(image).rectangle([312, 312, 712, 712], fill=(0, 200, 250), outline=(10, 25, 80), width=8)
+    drawing = image_to_drawing(image)
+    assert len(drawing.fills) == 1
+    assert len(drawing.strokes) == 1
+
+
+def test_solid_dark_dot_is_outlined_and_filled_dark():
+    from tools.joyride_draw.trace import image_to_drawing
+    image = Image.new("RGB", (1024, 1024), "white")
+    draw = ImageDraw.Draw(image)
+    draw.ellipse([300, 300, 700, 700], fill="white", outline=(10, 10, 10), width=8)
+    draw.ellipse([470, 470, 530, 530], fill=(10, 10, 10))
+    drawing = image_to_drawing(image)
+    assert any(stroke for _, stroke in drawing.strokes if all(math.hypot(x, y) < 20 for x, y in stroke))
+    assert any(max(fill.color) < 60 for fill in drawing.fills)

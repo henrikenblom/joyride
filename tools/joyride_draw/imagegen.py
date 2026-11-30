@@ -1,5 +1,6 @@
 import hashlib
 import os
+from enum import Enum
 from io import BytesIO
 from typing import Callable
 from pathlib import Path
@@ -8,7 +9,7 @@ from google import genai
 from google.genai import errors, types
 from PIL import Image
 
-from .trace import ColoredStroke, image_to_colored_strokes
+from .trace import Drawing, image_to_drawing
 
 API_KEY_FILE = Path.home() / ".config" / "joyride" / "gemini_api_key"
 IMAGE_MODEL = "gemini-3.1-flash-lite-image"
@@ -25,6 +26,24 @@ COLOR_LINE_ART_PROMPT = (
     "No fill, no shading, no gradients, no text. One centered subject with its most recognizable features, few clean lines."
 )
 
+FILLED_PROMPT = (
+    "A simple flat color cartoon of {subject}, like a skilled player's one-minute drawing in a drawing guessing game. "
+    "About 12 to 15 shapes, each closed by a bold, uniform dark outline and filled with one flat color "
+    "that matches the subject, on a pure white background. Keep the details that make it recognizable, "
+    "like a face or key parts, but leave out tiny details, patterns, text, shading, gradients and textures. "
+    "One centered subject."
+)
+
+
+class Style(Enum):
+    LINES = LINE_ART_PROMPT
+    COLORED_LINES = COLOR_LINE_ART_PROMPT
+    FILLED = FILLED_PROMPT
+
+
+Color = tuple[int, int, int]
+PALETTE_SENTENCE = " Use only these exact colors: {colors}."
+
 
 class ImageGenerationError(Exception):
     pass
@@ -39,17 +58,27 @@ def load_api_key(path: Path = API_KEY_FILE) -> str:
     return key
 
 
-def line_art_prompt(subject: str, colored: bool) -> str:
-    template = COLOR_LINE_ART_PROMPT if colored else LINE_ART_PROMPT
-    return template.format(subject=subject)
+def hex_color(color: Color) -> str:
+    return "#{:02x}{:02x}{:02x}".format(*color)
 
 
-def generate_line_art(subject: str, colored: bool, model: str = IMAGE_MODEL) -> Image.Image:
+def palette_sentence(colors: tuple[Color, ...]) -> str:
+    if not colors:
+        return ""
+    return PALETTE_SENTENCE.format(colors=", ".join(hex_color(color) for color in colors))
+
+
+def line_art_prompt(subject: str, style: Style, colors: tuple[Color, ...] = ()) -> str:
+    return style.value.format(subject=subject) + palette_sentence(colors)
+
+
+def generate_line_art(subject: str, style: Style, colors: tuple[Color, ...] = (),
+                      model: str = IMAGE_MODEL) -> Image.Image:
     client = genai.Client(api_key=load_api_key())
     try:
         response = client.models.generate_content(
             model=model,
-            contents=[line_art_prompt(subject, colored)],
+            contents=[line_art_prompt(subject, style, colors)],
             config=types.GenerateContentConfig(
                 response_modalities=["TEXT", "IMAGE"],
                 image_config=types.ImageConfig(aspect_ratio="1:1"),
@@ -72,25 +101,25 @@ def normalize_subject(subject: str) -> str:
     return " ".join(subject.lower().split())
 
 
-def cache_path(subject: str, colored: bool, cache_dir: Path) -> Path:
-    key = f"{IMAGE_MODEL}\n{line_art_prompt(subject, colored)}"
+def cache_path(subject: str, style: Style, cache_dir: Path, colors: tuple[Color, ...] = ()) -> Path:
+    key = f"{IMAGE_MODEL}\n{line_art_prompt(subject, style, colors)}"
     return cache_dir / f"{hashlib.sha256(key.encode()).hexdigest()}.png"
 
 
-def cached_line_art(subject: str, colored: bool,
-                    generate: Callable[[str, bool], Image.Image] = generate_line_art,
-                    cache_dir: Path = CACHE_DIR) -> Image.Image:
+def cached_line_art(subject: str, style: Style,
+                    generate: Callable[[str, Style, tuple[Color, ...]], Image.Image] = generate_line_art,
+                    cache_dir: Path = CACHE_DIR, colors: tuple[Color, ...] = ()) -> Image.Image:
     normalized = normalize_subject(subject)
-    path = cache_path(normalized, colored, cache_dir)
+    path = cache_path(normalized, style, cache_dir, colors)
     if path.exists():
         with Image.open(path) as cached:
             return cached.convert("RGB")
-    image = generate(normalized, colored)
+    image = generate(normalized, style, colors)
     save_image(image, path)
     return image
 
 
-def generate_strokes(subject: str, colored: bool) -> list[ColoredStroke]:
-    image = cached_line_art(subject, colored)
+def generate_drawing(subject: str, style: Style, colors: tuple[Color, ...] = ()) -> Drawing:
+    image = cached_line_art(subject, style, colors=colors)
     save_image(image, LAST_IMAGE_FILE)
-    return image_to_colored_strokes(image)
+    return image_to_drawing(image)

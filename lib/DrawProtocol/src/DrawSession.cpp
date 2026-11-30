@@ -93,6 +93,9 @@ void DrawSession::execute(const DrawCommand &command) {
             enqueue(ActionType::GOTO, command.x, command.y);
             enqueue(ActionType::PEN_UP);
             break;
+        case DrawCommandType::KEY:
+            enqueue(ActionType::TAP_KEY, command.x);
+            break;
         case DrawCommandType::END:
             enqueue(ActionType::PEN_UP);
             enqueue(ActionType::GOTO, 0, 0);
@@ -156,6 +159,10 @@ void DrawSession::startAction(const Action &action) {
             settleTicksRemaining = stepper.isDone() ? 0 : settleTicks;
             positionX = action.x;
             positionY = action.y;
+            break;
+        case ActionType::TAP_KEY:
+            output.tapKey(static_cast<uint8_t>(action.x));
+            settleTicksRemaining = settleTicks;
             break;
     }
 }

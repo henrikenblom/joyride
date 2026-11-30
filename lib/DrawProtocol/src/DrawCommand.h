@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-enum class DrawCommandType { BEGIN, PEN_UP, PEN_DOWN, GO, DOT, END, ARM, DISARM, INVALID };
+enum class DrawCommandType { BEGIN, PEN_UP, PEN_DOWN, GO, DOT, KEY, END, ARM, DISARM, INVALID };
 
 struct DrawCommand {
     DrawCommandType type;

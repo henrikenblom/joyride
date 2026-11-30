@@ -22,6 +22,8 @@ public:
     int penEventCount = 0;
     char lastResponse[32] = "";
     int responseCount = 0;
+    uint8_t tappedKeys[MAX_EVENTS] = {};
+    int tappedKeyCount = 0;
 
     void moveTo(const int16_t x, const int16_t y) override {
         absoluteX = x;
@@ -31,6 +33,10 @@ public:
 
     void setPen(const bool down) override {
         penEvents[penEventCount++] = down;
+    }
+
+    void tapKey(const uint8_t key) override {
+        tappedKeys[tappedKeyCount++] = key;
     }
 
     void respond(const char *response) override {
@@ -238,6 +244,29 @@ void test_pen_up_settles_before_ok() {
     assertPenChangeSettles("PU", false);
 }
 
+void test_key_taps_once_and_settles_before_ok() {
+    submitAndRun(BEGIN_LINE);
+    const int responsesBefore = output->responseCount;
+    submit("KEY 102");
+    TEST_ASSERT_EQUAL_INT(1, output->tappedKeyCount);
+    TEST_ASSERT_EQUAL_UINT8('f', output->tappedKeys[0]);
+    for (int tick = 0; tick < SETTLE_TICKS - 1; tick++) {
+        session->tick(now);
+    }
+    TEST_ASSERT_EQUAL_INT(responsesBefore, output->responseCount);
+    session->tick(now);
+    TEST_ASSERT_EQUAL_STRING("ok", output->lastResponse);
+    TEST_ASSERT_EQUAL_INT(1, output->tappedKeyCount);
+}
+
+void test_key_is_rejected_while_aborted() {
+    submitAndRun(BEGIN_LINE);
+    session->abort();
+    submitAndRun("KEY 102");
+    TEST_ASSERT_EQUAL_INT(0, output->tappedKeyCount);
+    TEST_ASSERT_EQUAL_STRING("aborted", output->lastResponse);
+}
+
 void test_reset_releases_pen() {
     submitAndRun("PD");
     const int responsesBefore = output->responseCount;
@@ -331,5 +360,7 @@ int main() {
     RUN_TEST(test_state_is_drawing_while_busy);
     RUN_TEST(test_pen_down_settles_before_ok);
     RUN_TEST(test_pen_up_settles_before_ok);
+    RUN_TEST(test_key_taps_once_and_settles_before_ok);
+    RUN_TEST(test_key_is_rejected_while_aborted);
     return UNITY_END();
 }
