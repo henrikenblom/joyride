@@ -10,6 +10,7 @@ Press the mode switch to cycle through the modes. The selected mode is shown on 
 | Gamepad  | X/Y axes               | Button 1    | Button 2      | Button 3        |
 | Boot KB  | Arrow keys (boot protocol) | Space   | E             | Q               |
 | Mouse    | Relative pointer movement | Left click | Right click | Middle click    |
+| Draw     | Ignored                | Ignored     | Ignored       | Ignored         |
 
 ### Mouse
 
@@ -18,3 +19,38 @@ Holding a direction moves the pointer continuously, starting slowly and accelera
 The two buttons next to the mode switch adjust the overall pointer speed (levels 1–9, default 5) while in mouse mode. The current level is shown next to the mode name and persists between restarts.
 
 The mouse is exposed as its own USB HID interface, since some hosts (e.g. macOS) ignore pointer reports that share an interface with a gamepad.
+
+### Draw
+
+In Draw mode the joyride draws by itself. It takes over the mouse and executes drawing commands sent over its USB serial port. The joystick is ignored, so you can't fight the drawing. Press the **speed down** button to abort a drawing in progress. The display shows the drawing state (idle, drawing or aborted).
+
+#### Prompting tool
+
+The prompting tool asks an LLM (through the `claude` CLI) for a line drawing and streams it to the joyride:
+
+```
+python3 -m venv .venv
+.venv/bin/pip install -r tools/joyride_draw/requirements.txt
+.venv/bin/python -m tools.joyride_draw [--port /dev/cu.usbmodemXXXX]
+```
+
+```
+joyride> size: 800 600
+joyride> draw: balloon
+```
+
+`size: <width> <height>` sets the maximum drawing size (default 600 × 600). The unit is mouse movement, not screen pixels: with macOS pointer acceleration on, one unit is roughly a quarter of a pixel. After `draw:`, you have three seconds to place the cursor where the center of the drawing should be.
+
+#### Serial protocol
+
+Commands are line-based and case-insensitive. Every line gets exactly one response, sent once the command has finished: `ok`, `err <reason>` or `aborted`. Coordinates are relative to where the cursor was at `BEGIN`; +x is right, +y is down.
+
+| Command   | Meaning |
+|-----------|---------|
+| `BEGIN`   | Start a drawing at the current cursor position, with the pen up. Clears an abort. |
+| `PU`/`PD` | Pen up / pen down (releases / holds the left mouse button) |
+| `GO x y`  | Move to (x, y), drawing a line if the pen is down |
+| `DOT x y` | Draw a dot at (x, y) |
+| `END`     | Pen up and return to the start position |
+
+After an abort, every command except `BEGIN` is answered with `aborted`. The pen is released automatically if no command arrives for 2 seconds.
