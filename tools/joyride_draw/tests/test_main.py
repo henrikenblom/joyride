@@ -151,6 +151,18 @@ def test_draw_reports_lost_connection_instead_of_crashing():
     assert "connection" in handle_input("draw: balloon", session).lower()
 
 
+def test_draw_works_without_colon():
+    session, prompts = make_session([VALID_DRAWING])
+    assert handle_input("draw winnie the pooh", session) == "Done"
+    assert "winnie the pooh" in prompts[0]
+
+
+def test_size_works_without_colon():
+    session, _ = make_session([])
+    handle_input("size 100 250", session)
+    assert session.size == (100, 250)
+
+
 def test_quit_returns_none():
     session, _ = make_session([])
     assert handle_input("quit", session) is None
@@ -159,5 +171,5 @@ def test_quit_returns_none():
 def test_unknown_input_explains_usage():
     session, _ = make_session([])
     message = handle_input("hello", session)
-    assert "draw:" in message
+    assert "draw <thing>" in message
     assert "calibrate" in message

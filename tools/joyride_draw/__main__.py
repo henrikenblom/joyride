@@ -1,4 +1,5 @@
 import argparse
+import re
 import sys
 from dataclasses import dataclass
 from typing import Callable, Iterator
@@ -14,7 +15,8 @@ from .llm import build_drawing_prompt, stream_llm
 DEFAULT_SIZE = 400
 SERIAL_TIMEOUT_SECONDS = 30
 LLM_ATTEMPTS = 2
-USAGE = "Commands: 'draw: <thing>', 'size: <width> <height>', 'calibrate', 'quit'"
+USAGE = "Commands: 'draw <thing>', 'size <width> <height>', 'calibrate', 'quit'"
+COMMAND_PATTERN = re.compile(r"^(?P<command>[A-Za-z]+)\s*:?\s*(?P<argument>.*)$")
 QUIT_WORDS = {"quit", "exit"}
 STREAM_MESSAGES = {StreamResult.DONE: "Done", StreamResult.ABORTED: "Aborted"}
 
@@ -129,14 +131,16 @@ def handle_input(line: str, session: Session) -> str | None:
     text = line.strip()
     if text.lower() in QUIT_WORDS:
         return None
-    command, separator, argument = text.partition(":")
-    if text.lower() == "calibrate":
+    match = COMMAND_PATTERN.match(text)
+    command = match.group("command").lower() if match else ""
+    argument = match.group("argument").strip() if match else ""
+    if command == "calibrate" and not argument:
         return handle_calibrate(session)
     handlers = {"draw": handle_draw, "size": handle_size}
-    handler = handlers.get(command.strip().lower())
-    if handler is None or not separator:
+    handler = handlers.get(command)
+    if handler is None:
         return USAGE
-    return handler(argument.strip(), session)
+    return handler(argument, session)
 
 
 class JoyrideNotFoundError(serial.SerialException):
