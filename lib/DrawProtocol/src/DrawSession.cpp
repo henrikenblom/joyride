@@ -1,0 +1,155 @@
+#include "DrawSession.h"
+
+namespace {
+
+constexpr const char *RESPONSE_OK = "ok";
+constexpr const char *RESPONSE_BAD_COMMAND = "err bad command";
+constexpr const char *RESPONSE_ABORTED = "aborted";
+constexpr int16_t DOT_WIGGLE = 1;
+
+}
+
+DrawSession::DrawSession(DrawOutput &output, const uint8_t maxStep, const unsigned long idlePenTimeoutMillis)
+    : output(output), maxStep(maxStep), idlePenTimeoutMillis(idlePenTimeoutMillis) {}
+
+bool DrawSession::isBusy() const {
+    return busy;
+}
+
+DrawState DrawSession::state() const {
+    if (aborted) {
+        return DrawState::ABORTED;
+    }
+    if (busy || penDown) {
+        return DrawState::DRAWING;
+    }
+    return DrawState::IDLE;
+}
+
+void DrawSession::submitLine(const char *line, const unsigned long nowMillis) {
+    lastLineMillis = nowMillis;
+    const DrawCommand command = parseDrawCommand(line);
+    if (aborted && command.type != DrawCommandType::BEGIN) {
+        output.respond(RESPONSE_ABORTED);
+        return;
+    }
+    if (command.type == DrawCommandType::INVALID) {
+        output.respond(RESPONSE_BAD_COMMAND);
+        return;
+    }
+    execute(command);
+}
+
+void DrawSession::execute(const DrawCommand &command) {
+    clearWork();
+    switch (command.type) {
+        case DrawCommandType::BEGIN:
+            aborted = false;
+            positionX = 0;
+            positionY = 0;
+            enqueue(ActionType::PEN_UP);
+            break;
+        case DrawCommandType::PEN_UP:
+            enqueue(ActionType::PEN_UP);
+            break;
+        case DrawCommandType::PEN_DOWN:
+            enqueue(ActionType::PEN_DOWN);
+            break;
+        case DrawCommandType::GO:
+            enqueue(ActionType::GOTO, command.x, command.y);
+            break;
+        case DrawCommandType::DOT:
+            enqueue(ActionType::PEN_UP);
+            enqueue(ActionType::GOTO, command.x, command.y);
+            enqueue(ActionType::PEN_DOWN);
+            enqueue(ActionType::GOTO, static_cast<int16_t>(command.x + DOT_WIGGLE), command.y);
+            enqueue(ActionType::GOTO, command.x, command.y);
+            enqueue(ActionType::PEN_UP);
+            break;
+        case DrawCommandType::END:
+            enqueue(ActionType::PEN_UP);
+            enqueue(ActionType::GOTO, 0, 0);
+            break;
+        default:
+            break;
+    }
+    busy = true;
+    advance();
+}
+
+void DrawSession::enqueue(const ActionType type, const int16_t x, const int16_t y) {
+    actions[actionCount++] = {type, x, y};
+}
+
+void DrawSession::advance() {
+    while (stepper.isDone()) {
+        if (nextAction == actionCount) {
+            busy = false;
+            output.respond(RESPONSE_OK);
+            return;
+        }
+        startAction(actions[nextAction++]);
+    }
+}
+
+void DrawSession::startAction(const Action &action) {
+    switch (action.type) {
+        case ActionType::PEN_UP:
+            setPen(false);
+            break;
+        case ActionType::PEN_DOWN:
+            setPen(true);
+            break;
+        case ActionType::GOTO:
+            stepper.start(positionX, positionY, action.x, action.y, maxStep);
+            positionX = action.x;
+            positionY = action.y;
+            break;
+    }
+}
+
+void DrawSession::tick(const unsigned long nowMillis) {
+    if (!busy) {
+        releaseIdlePen(nowMillis);
+        return;
+    }
+    int8_t deltaX = 0;
+    int8_t deltaY = 0;
+    if (stepper.nextStep(deltaX, deltaY)) {
+        output.move(deltaX, deltaY);
+    }
+    advance();
+}
+
+void DrawSession::releaseIdlePen(const unsigned long nowMillis) {
+    if (penDown && nowMillis - lastLineMillis >= idlePenTimeoutMillis) {
+        setPen(false);
+    }
+}
+
+void DrawSession::abort() {
+    if (busy) {
+        output.respond(RESPONSE_ABORTED);
+    }
+    clearWork();
+    setPen(false);
+    aborted = true;
+}
+
+void DrawSession::reset() {
+    clearWork();
+    setPen(false);
+    aborted = false;
+}
+
+void DrawSession::setPen(const bool down) {
+    penDown = down;
+    output.setPen(down);
+}
+
+void DrawSession::clearWork() {
+    stepper = LineStepper();
+    actionCount = 0;
+    nextAction = 0;
+    busy = false;
+}

@@ -1,0 +1,59 @@
+#pragma once
+
+#include <stdint.h>
+#include "DrawCommand.h"
+#include "LineStepper.h"
+
+class DrawOutput {
+public:
+    virtual ~DrawOutput() = default;
+    virtual void move(int8_t deltaX, int8_t deltaY) = 0;
+    virtual void setPen(bool down) = 0;
+    virtual void respond(const char *response) = 0;
+};
+
+enum class DrawState { IDLE, DRAWING, ABORTED };
+
+class DrawSession {
+public:
+    DrawSession(DrawOutput &output, uint8_t maxStep, unsigned long idlePenTimeoutMillis);
+    bool isBusy() const;
+    void submitLine(const char *line, unsigned long nowMillis);
+    void tick(unsigned long nowMillis);
+    void abort();
+    void reset();
+    DrawState state() const;
+
+private:
+    enum class ActionType { PEN_UP, PEN_DOWN, GOTO };
+
+    struct Action {
+        ActionType type;
+        int16_t x;
+        int16_t y;
+    };
+
+    static constexpr uint8_t MAX_ACTIONS = 6;
+
+    void execute(const DrawCommand &command);
+    void enqueue(ActionType type, int16_t x = 0, int16_t y = 0);
+    void advance();
+    void startAction(const Action &action);
+    void setPen(bool down);
+    void clearWork();
+    void releaseIdlePen(unsigned long nowMillis);
+
+    DrawOutput &output;
+    const uint8_t maxStep;
+    const unsigned long idlePenTimeoutMillis;
+    LineStepper stepper;
+    Action actions[MAX_ACTIONS] = {};
+    uint8_t actionCount = 0;
+    uint8_t nextAction = 0;
+    bool busy = false;
+    bool aborted = false;
+    bool penDown = false;
+    int16_t positionX = 0;
+    int16_t positionY = 0;
+    unsigned long lastLineMillis = 0;
+};
