@@ -4,17 +4,18 @@ import sys
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 import serial
 
 from .calibration import CalibrationError, DrawingArea, area_from_corners, load_area, place_in_area, save_area
-from .cursor import CursorError, ScreenPosition, locate_cursor, wait_for_click
+from .cursor import CursorError, ScreenPosition, capture_region, locate_cursor, wait_for_click
 from .drawing import MAX_POINTS, begin_command, stroke_commands
 from .keyboard import escape_listener
 from .link import ReconnectingPort, StreamResult, find_joyride_port, query_status, send_line, stream_commands
 from .imagegen import generate_strokes
+from .palette import Patch, detect_patches, load_palette, save_palette
 from .trace import Stroke
 
 DEFAULT_SIZE = 400
@@ -24,7 +25,10 @@ DRAW_MODE_PROMPT = "Switch the joyride to Draw mode... (Esc to cancel)"
 PLAY_PROMPT = "Press ▶ on the joyride to start drawing... (Esc to cancel)"
 CANCELLED = "Cancelled"
 ABORTED = "Aborted"
-USAGE = "Commands: 'draw <thing>', 'size <width> <height>', 'calibrate', 'quit'"
+USAGE = "Commands: 'draw <thing>', 'size <width> <height>', 'calibrate', 'palette', 'quit'"
+MIN_PALETTE_PATCHES = 2
+PALETTE_NOT_FOUND = ("Couldn't find the palette's color patches. Click its top-left and bottom-right corners again. "
+                     "If it keeps failing, allow your terminal under Screen Recording in System Settings > Privacy & Security.")
 COMMAND_PATTERN = re.compile(r"^(?P<command>[A-Za-z]+)\s*:?\s*(?P<argument>.*)$")
 QUIT_WORDS = {"quit", "exit"}
 STREAM_MESSAGES = {StreamResult.DONE: "Done", StreamResult.ABORTED: "Aborted"}
@@ -39,8 +43,11 @@ class Session:
     save_area: Callable[[DrawingArea], None] = save_area
     sleep: Callable[[float], None] = time.sleep
     listen_for_escape: Callable[[], AbstractContextManager[Callable[[], bool]]] = escape_listener
+    capture_region: Callable[[int, int, int, int], object] = capture_region
+    save_palette: Callable[[list[Patch]], None] = save_palette
     size: tuple[int, int] | None = None
     area: DrawingArea | None = None
+    palette: list[Patch] = field(default_factory=list)
 
 
 def handle_size(argument: str, session: Session) -> str:
@@ -66,6 +73,22 @@ def handle_calibrate(session: Session) -> str:
     session.area = area
     session.save_area(area)
     return f"Calibrated: {describe_area(area)}"
+
+
+def handle_palette(session: Session) -> str:
+    try:
+        top_left = ask_for_corner("palette's top-left", session)
+        bottom_right = ask_for_corner("palette's bottom-right", session)
+        area = area_from_corners(top_left, bottom_right)
+    except (CursorError, CalibrationError) as error:
+        return str(error)
+    image = session.capture_region(area.left, area.top, area.width, area.height)
+    patches = detect_patches(image, area.left, area.top, area.width, area.height)
+    if len(patches) < MIN_PALETTE_PATCHES:
+        return PALETTE_NOT_FOUND
+    session.palette = patches
+    session.save_palette(patches)
+    return f"Found {len(patches)} colors in the palette"
 
 
 def place_drawing(session: Session) -> tuple[ScreenPosition, int, int]:
@@ -184,6 +207,8 @@ def handle_input(line: str, session: Session) -> str | None:
     argument = match.group("argument").strip() if match else ""
     if command == "calibrate" and not argument:
         return handle_calibrate(session)
+    if command == "palette" and not argument:
+        return handle_palette(session)
     handlers = {"draw": handle_draw, "size": handle_size}
     handler = handlers.get(command)
     if handler is None:
@@ -220,6 +245,8 @@ def run(session: Session) -> None:
     print(USAGE)
     if session.area is not None:
         print(f"Using saved calibration: {describe_area(session.area)}")
+    if session.palette:
+        print(f"Using saved palette: {len(session.palette)} colors")
     while True:
         try:
             line = input("joyride> ")
@@ -236,7 +263,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Draw things with the joyride from Gemini-generated line art")
     parser.add_argument("--port", help="serial port of the joyride (default: auto-detect)")
     arguments = parser.parse_args()
-    run(Session(port=connect(arguments.port), area=load_area()))
+    run(Session(port=connect(arguments.port), area=load_area(), palette=load_palette()))
 
 
 if __name__ == "__main__":

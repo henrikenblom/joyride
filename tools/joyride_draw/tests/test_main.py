@@ -253,3 +253,40 @@ def test_generates_exactly_once_per_draw():
     session, subjects = make_session([DRAWING, DRAWING])
     handle_input("draw balloon", session)
     assert subjects == ["balloon"]
+
+
+def test_palette_command_finds_and_saves_patches():
+    from PIL import Image
+    from tools.joyride_draw.tests.test_palette import palette_image
+    image, width, height = palette_image()
+    session, _ = make_session()
+    saved = []
+    captured = []
+    session.save_palette = saved.append
+    session.wait_for_click = make_clicks(screen_point(1000, 500), screen_point(1000 + width, 500 + height))
+
+    def fake_capture(left, top, capture_width, capture_height):
+        captured.append((left, top, capture_width, capture_height))
+        return image
+
+    session.capture_region = fake_capture
+    message = handle_input("palette", session)
+    assert captured == [(1000, 500, width, height)]
+    assert len(session.palette) == 8
+    assert saved == [session.palette]
+    assert "8" in message
+
+
+def test_palette_command_hints_at_screen_recording_permission():
+    from PIL import Image
+    session, _ = make_session()
+    session.wait_for_click = make_clicks(screen_point(0, 0), screen_point(100, 50))
+    session.capture_region = lambda *area: Image.new("RGB", (200, 100), (30, 30, 30))
+    message = handle_input("palette", session)
+    assert "Screen Recording" in message
+    assert session.palette == []
+
+
+def test_usage_mentions_palette():
+    session, _ = make_session()
+    assert "palette" in handle_input("hello", session)

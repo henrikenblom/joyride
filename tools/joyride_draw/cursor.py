@@ -1,5 +1,9 @@
 import subprocess
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image
 
 REPORT_CURSOR = (
     "var cursor = $.NSEvent.mouseLocation;"
@@ -53,3 +57,11 @@ def locate_cursor() -> ScreenPosition:
 
 def wait_for_click() -> ScreenPosition:
     return run_cursor_script(CLICK_SCRIPT)
+
+
+def capture_region(left: int, top: int, width: int, height: int) -> Image.Image:
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "region.png"
+        subprocess.run(["screencapture", "-x", "-R", f"{left},{top},{width},{height}", str(path)], check=True)
+        with Image.open(path) as image:
+            return image.convert("RGB")
