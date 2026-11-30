@@ -41,7 +41,7 @@ joyride> draw: balloon
 
 `size: <width> <height>` sets the maximum drawing size in screen points (default 400 × 400 when not calibrated).
 
-`calibrate` asks you to click the top-left and then the bottom-right corner of the drawing area (e.g. the skribbl canvas). After that, drawings are centered in that area and scaled to fit it, with a small margin, and the cursor position no longer matters. `size:` still caps the drawing if it's smaller than the area. The calibration lasts until you quit the tool. After `draw:`, place the cursor where the center of the drawing should be while the LLM is thinking. The drawing starts as soon as the answer arrives.
+`calibrate` asks you to click the top-left and then the bottom-right corner of the drawing area (e.g. the skribbl canvas). After that, drawings are centered in that area and scaled to fit it, with a small margin, and the cursor position no longer matters. `size:` still caps the drawing if it's smaller than the area. The calibration is saved in `~/.config/joyride/calibration.json` and reused the next time you start the tool; run `calibrate` again to change it. After `draw:`, place the cursor where the center of the drawing should be while the LLM is thinking. The drawing starts as soon as the answer arrives.
 
 #### Serial protocol
 

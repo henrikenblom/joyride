@@ -35,3 +35,25 @@ def test_place_respects_size_limit():
     area = area_from_corners(corner(100, 100), corner(1100, 600))
     _, width, height = place_in_area(area, (300, 1000))
     assert (width, height) == (300, 450)
+
+
+from tools.joyride_draw.calibration import load_area, save_area
+
+AREA = DrawingArea(left=100, top=100, right=1100, bottom=600, screen_width=3440, screen_height=1440)
+
+
+def test_save_and_load_round_trip(tmp_path):
+    path = tmp_path / "nested" / "calibration.json"
+    save_area(AREA, path)
+    assert load_area(path) == AREA
+
+
+def test_load_missing_file_returns_none(tmp_path):
+    assert load_area(tmp_path / "missing.json") is None
+
+
+@pytest.mark.parametrize("content", ["not json", "[]", '{"left": 1}', '{"left": "a", "top": 0, "right": 1, "bottom": 1, "screen_width": 1, "screen_height": 1}'])
+def test_load_corrupt_file_returns_none(tmp_path, content):
+    path = tmp_path / "calibration.json"
+    path.write_text(content)
+    assert load_area(path) is None

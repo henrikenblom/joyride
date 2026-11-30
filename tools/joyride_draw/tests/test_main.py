@@ -16,7 +16,8 @@ def make_session(llm_answers, port=None):
         return iter(answers.pop(0))
 
     session = Session(stream_llm=fake_stream, port=port or FakePort([b"ok\n"] * 20),
-                      locate_cursor=lambda: ScreenPosition(x=100, y=200, width=3440, height=1440))
+                      locate_cursor=lambda: ScreenPosition(x=100, y=200, width=3440, height=1440),
+                      save_area=lambda area: None)
     return session, prompts
 
 
@@ -95,6 +96,15 @@ def test_calibrate_records_area():
     message = handle_input("calibrate", session)
     assert (session.area.left, session.area.top, session.area.right, session.area.bottom) == (100, 100, 1100, 600)
     assert "1000 x 500" in message
+
+
+def test_calibrate_saves_area():
+    session, _ = make_session([])
+    saved = []
+    session.save_area = saved.append
+    session.wait_for_click = make_clicks(screen_point(100, 100), screen_point(1100, 600))
+    handle_input("calibrate", session)
+    assert saved == [session.area]
 
 
 def test_calibrate_rejects_empty_area():

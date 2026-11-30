@@ -1,8 +1,11 @@
-from dataclasses import dataclass
+import json
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
 
 from .cursor import ScreenPosition
 
 MARGIN_FRACTION = 0.05
+CALIBRATION_FILE = Path.home() / ".config" / "joyride" / "calibration.json"
 
 
 @dataclass(frozen=True)
@@ -58,3 +61,23 @@ def place_in_area(area: DrawingArea, size_limit: tuple[int, int] | None) -> tupl
         height=area.screen_height,
     )
     return center, width, height
+
+
+def save_area(area: DrawingArea, path: Path = CALIBRATION_FILE) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(asdict(area)))
+
+
+def has_integer_fields(data) -> bool:
+    names = [field.name for field in fields(DrawingArea)]
+    return isinstance(data, dict) and all(isinstance(data.get(name), int) for name in names)
+
+
+def load_area(path: Path = CALIBRATION_FILE) -> DrawingArea | None:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not has_integer_fields(data):
+        return None
+    return DrawingArea(**{field.name: data[field.name] for field in fields(DrawingArea)})

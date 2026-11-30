@@ -3,7 +3,7 @@ import sys
 from dataclasses import dataclass
 from typing import Callable, Iterator
 
-from .calibration import CalibrationError, DrawingArea, area_from_corners, place_in_area
+from .calibration import CalibrationError, DrawingArea, area_from_corners, load_area, place_in_area, save_area
 from .cursor import CursorError, ScreenPosition, locate_cursor, wait_for_click
 from .drawing import MAX_POINTS, begin_command, stroke_commands, strokes_from_chunks
 from .link import StreamResult, find_joyride_port, stream_commands
@@ -23,6 +23,7 @@ class Session:
     stream_llm: Callable[[str], Iterator[str]] = stream_llm
     locate_cursor: Callable[[], ScreenPosition] = locate_cursor
     wait_for_click: Callable[[], ScreenPosition] = wait_for_click
+    save_area: Callable[[DrawingArea], None] = save_area
     size: tuple[int, int] | None = None
     area: DrawingArea | None = None
 
@@ -48,7 +49,8 @@ def handle_calibrate(session: Session) -> str:
     except (CursorError, CalibrationError) as error:
         return str(error)
     session.area = area
-    return f"Calibrated: drawing area {area.width} x {area.height} at ({area.left}, {area.top})"
+    session.save_area(area)
+    return f"Calibrated: {describe_area(area)}"
 
 
 def place_drawing(session: Session) -> tuple[ScreenPosition, int, int]:
@@ -142,8 +144,14 @@ def open_port(port_name: str | None):
     return serial.Serial(name, 115200, timeout=SERIAL_TIMEOUT_SECONDS)
 
 
+def describe_area(area: DrawingArea) -> str:
+    return f"drawing area {area.width} x {area.height} at ({area.left}, {area.top})"
+
+
 def run(session: Session) -> None:
     print(USAGE)
+    if session.area is not None:
+        print(f"Using saved calibration: {describe_area(session.area)}")
     while True:
         try:
             line = input("joyride> ")
@@ -160,7 +168,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Draw things with the joyride via the claude CLI")
     parser.add_argument("--port", help="serial port of the joyride (default: auto-detect)")
     arguments = parser.parse_args()
-    run(Session(port=open_port(arguments.port)))
+    run(Session(port=open_port(arguments.port), area=load_area()))
 
 
 if __name__ == "__main__":
